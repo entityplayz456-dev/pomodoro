@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#05090c">
+<meta name="description" content="A 50/10 focus timer on a night sea. Logs your study hours in a ship's log.">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<title>The Helm</title>
+<link rel="preload" href="fonts/cinzel-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="sea" aria-hidden="true"></canvas>
+<div id="ship" aria-hidden="true"></div>
+<div id="bgimg" aria-hidden="true"></div>
+<div id="shade" aria-hidden="true"></div>
+
+<div id="app">
+  <header class="top">
+    <div class="brand">The Helm<span>a ship's log of focused hours</span></div>
+    <div class="tools">
+      <button class="tool" id="b-focus" title="Focus mode (F)" aria-label="Focus mode"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="tool" id="b-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="helm">
+      <div class="dial">
+        <svg viewBox="-170 -170 340 340" aria-hidden="true">
+          <defs><filter id="headGlow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="4"/></filter></defs>
+          <circle r="150" class="hair"/>
+          <circle r="132" class="hair faint"/>
+          <g id="ticks"></g>
+          <circle id="prog" r="150" class="prog" transform="rotate(-90)"/>
+          <g id="head"><circle r="9" class="headglow" filter="url(#headGlow)"/><circle r="3.2" class="headdot"/></g>
+          <g class="cardinal"><text y="-118">N</text><text x="122" y="5">E</text><text y="128">S</text><text x="-122" y="5">W</text></g>
+        </svg>
+        <div class="center">
+          <div class="phase" id="phase">At the helm</div>
+          <div class="time" id="time">50:00</div>
+          <div class="sub" id="sub"></div>
+        </div>
+      </div>
+      <div class="controls">
+        <button class="ctl" id="b-reset" title="Restart this watch (R)"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg><span>Reset</span></button>
+        <button class="ctl main" id="b-main" title="Start / pause (Space)"><span class="ring"><svg viewBox="0 0 24 24" id="i-main"><path d="M8 5v14l11-7z"/></svg></span><span id="l-main">Set sail</span></button>
+        <button class="ctl" id="b-skip" title="Skip to the next watch (S)"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM17 5v14"/></svg><span>Skip</span></button>
+      </div>
+      <p class="hint" id="hint"></p>
+    </section>
+
+    <aside class="log" id="log"></aside>
+  </main>
+</div>
+
+<div id="modal" class="overlay" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="m-title"></div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<input type="file" id="imgfile" accept="image/*" hidden>
+<script src="db.js"></script>
+<script src="sea.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
