@@ -1,7 +1,7 @@
 /* Caches only the app shell. Your records live in IndexedDB, which this file never touches. */
 const PREFIX = 'focus-timer-';
-const VERSION = PREFIX + 'v4';
-const SHELL = ['./', 'index.html', 'style.css', 'db.js', 'sea.js', 'app.js', 'fonts/im-fell-english-latin-400-italic.woff2', 'fonts/cinzel-latin-500-normal.woff2', 'fonts/cinzel-latin-700-normal.woff2', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
+const VERSION = PREFIX + 'g1';
+const SHELL = ['./', 'index.html', 'style.css', 'db.js', 'garden.js', 'app.js', 'fonts/cormorant-garamond-latin-300-normal.woff2', 'fonts/cormorant-garamond-latin-500-normal.woff2', 'fonts/cormorant-garamond-latin-400-italic.woff2', 'fonts/cinzel-latin-500-normal.woff2', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

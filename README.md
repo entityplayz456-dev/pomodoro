@@ -1,23 +1,28 @@
-# The Helm
+# The Forbidden Garden
 
-A 50/10 focus timer for your PC. Fifty minutes at the helm, one ship's bell, then ten minutes of shore leave.
-Every focused hour is recorded in the ship's log. The background is a live-rendered night sea.
+A 50/10 focus timer for your PC. Fifty minutes of stillness, one deep temple bell, then ten minutes of rest.
+Every focused hour is kept in the Record of Hours.
 
 ## Put it on GitHub Pages
-**Updating your existing `focus-timer` repo:** delete all the old files and folders, then upload everything from this zip, keeping the `fonts` and `icons` folders. Your logged hours carry over.
+Delete the old files in your `pomodoro` repo, upload everything from this zip (keep the `fonts` and `icons` folders), and commit.
+Then go to **Settings → Pages → Deploy from a branch → main → / (root) → Save**.
+Your study history carries over from the earlier versions.
 
-**Starting a new repo:** create a public repo, click **uploading an existing file**, drag everything in and commit. Then go to **Settings → Pages → Deploy from a branch → main → / (root) → Save**.
+## Your own backgrounds
+Settings → **+ Add**: pick one or more images from your PC. They are stored in this browser only and are never uploaded.
+* **Change image:** each new session, image 1 for focus and image 2 for rest, every 5/15/30 minutes, or never.
+* **Zoom / Position:** crops watermarks and frames the part you like.
+* **Darken:** keeps the timer readable over bright images.
+* **Slow drift:** a gentle push-in. **Petals, mist and light:** animated layers over any image.
+Click a thumbnail to show it right away. Hover over a thumbnail and click × to remove it.
 
 ## Controls
-Space = start/pause · R = reset · S = skip · F = focus mode · Esc = close
-Settings: timer lengths, auto-start, bell volume, notifications, your own background image, animated sea on/off, backups.
+Space = begin/pause · R = reset · S = skip · F = focus mode · Esc = close
 
 ## Notes
-* **Background:** the sea is rendered live on your graphics card. If you want to save battery, turn off **Animated sea** and it shows a still frame.
 * **Timer:** runs on timestamps, so it stays accurate in a background tab, after a refresh, or if you close and reopen it.
-* **Bell:** rings once, when focus ends. The break starts by itself and ends silently, then the timer waits for you.
-* **Logging:** only focus time is logged, and it's credited to the right day (split correctly at midnight).
-* **Your own background image:** stays in this browser only. It is never uploaded or added to the website.
+* **Bell:** sounds once, when focus ends. Rest starts by itself and ends silently, then the timer waits for you.
+* **Logging:** only focus time is logged, credited to the right day (split correctly at midnight).
 * **Backup:** Settings → Export backup.
 
-Fonts: Cinzel and IM Fell English, both under the SIL Open Font License (see `fonts/OFL.txt`).
+Fonts: Cormorant Garamond and Cinzel, both under the SIL Open Font License (see the `fonts` folder).

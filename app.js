@@ -1,7 +1,7 @@
 'use strict';
 (() => {
 /* =========================================================================
-   The Helm — 50/10 focus timer with a study log.
+   The Forbidden Garden — 50/10 focus timer with a study log.
    Engine: timestamp based (accurate in background tabs, across reloads and
    midnight). The scene and styling never touch the timer or the log.
    ========================================================================= */
@@ -22,14 +22,14 @@ const ls = { get: (k, f) => { try { const v = JSON.parse(localStorage.getItem(k)
 
 
 /* ---------------- settings ---------------- */
-const cfg = Object.assign({ focus: 50, brk: 10, auto: false, vol: 0.8, notify: false, wake: true, fx: true, dim: 0.2, custom: false }, ls.get('pc.cfg', {}));
-const saveCfg = () => ls.set('pc.cfg', cfg);
+const cfg = Object.assign({ focus: 50, brk: 10, auto: false, vol: 0.85, notify: false, wake: true, fx: true, dim: 0.3, bgMode: 'garden', rotate: 'session', drift: true, zoom: 1.16, posX: 50, posY: 50 }, ls.get('fg.cfg', {}));
+const saveCfg = () => ls.set('fg.cfg', cfg);
 const phaseMs = (m) => (m === 'focus' ? cfg.focus : cfg.brk) * 60000;
 
 /* ---------------- timer state (timestamp based) ---------------- */
-let st = ls.get('pc.state', null);
+let st = ls.get('fg.state', null);
 if (!st || !st.mode) st = { mode: 'focus', running: false, endsAt: 0, remaining: phaseMs('focus'), total: phaseMs('focus'), creditedUntil: 0 };
-const saveSt = () => ls.set('pc.state', st);
+const saveSt = () => ls.set('fg.state', st);
 
 /* ---------------- study log (IndexedDB) ---------------- */
 let days = new Map(); const dirty = new Set(); let dbOk = false;
@@ -48,20 +48,7 @@ setInterval(flush, 10000);
 /* ---------------- bell: one strike, scheduled exactly at focus end ---------------- */
 let ac = null, bellNodes = [], bellFor = 0;
 function audio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} return ac; }
-/* a ship's bell: bright inharmonic partials, long brassy decay */
-const BELL = { f: 659, parts: [[1, 1, 4.2], [2.0, .5, 3.2], [2.42, .3, 2.6], [2.99, .3, 2], [4.18, .16, 1.3], [5.43, .08, .8]] };
-function strike(when) {
-  const c = audio(); if (!c) return [];
-  const t0 = c.currentTime + Math.max(0, when), tb = BELL, out = c.createGain(), nodes = [];
-  out.gain.value = cfg.vol * 0.35; out.connect(c.destination);
-  tb.parts.forEach(([mul, amp, dec]) => {
-    const o = c.createOscillator(), g = c.createGain();
-    o.type = 'sine'; o.frequency.value = tb.f * mul;
-    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(amp, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dec);
-    o.connect(g); g.connect(out); o.start(t0); o.stop(t0 + dec + 0.1); nodes.push(o);
-  });
-  return nodes;
-}
+function strike(when) { const c = audio(); if (!c) return []; try { return Garden.bell(c, when, cfg.vol); } catch (e) { console.warn(e); return []; } }
 function scheduleBell() { cancelBell(); if (!st.running || st.mode !== 'focus') return; const wait = (st.endsAt - Date.now()) / 1000; if (wait < 0) return; bellNodes = strike(wait); bellFor = bellNodes.length ? st.endsAt : 0; }
 function cancelBell() { bellNodes.forEach((o) => { try { o.stop(); } catch {} }); bellNodes = []; bellFor = 0; }
 
@@ -88,7 +75,7 @@ function step() {
       credit(st.creditedUntil, end);
       if (bellFor !== end && n - end < 60000) strike(0);
       bellFor = 0; bellNodes = [];
-      if (cfg.notify && document.hidden && 'Notification' in window && Notification.permission === 'granted') { try { navigator.serviceWorker?.ready.then((r) => r.showNotification('Shore leave', { body: 'Focus session complete — break time.', tag: 'ft', icon: 'icons/icon-192.png' })); } catch {} }
+      if (cfg.notify && document.hidden && 'Notification' in window && Notification.permission === 'granted') { try { navigator.serviceWorker?.ready.then((r) => r.showNotification('Rest', { body: 'Focus session complete — break time.', tag: 'ft', icon: 'icons/icon-192.png' })); } catch {} }
       toBreak(end, true);
     } else toFocus(end);
     saveSt(); flush(); sideDirty = true;
@@ -97,34 +84,36 @@ function step() {
 }
 
 /* ---------------- painting ---------------- */
-const C = 2 * Math.PI * 150;
+const C = 2 * Math.PI * 156;
 let lastKey = '', sideDirty = true, lastSideMin = -1;
 const left = () => (st.running ? Math.max(0, st.endsAt - Date.now()) : st.remaining);
 function paintDial() {
-  const l = left(), p = st.total ? 1 - l / st.total : 0;
+  const l = left(), p = st.total ? 1 - l / st.total : 0, a = p * 2 * Math.PI;
   $('#time').textContent = clock(l);
   $('#prog').style.strokeDashoffset = (C * (1 - p)).toFixed(2);
-  const a = p * 2 * Math.PI; $('#head').setAttribute('transform', `translate(${(150 * Math.sin(a)).toFixed(2)} ${(-150 * Math.cos(a)).toFixed(2)})`);
-  document.title = clock(l) + ' · ' + (st.mode === 'focus' ? 'At the helm' : 'Shore leave');
+  $('#head').setAttribute('transform', `translate(${(156 * Math.sin(a)).toFixed(2)} ${(-156 * Math.cos(a)).toFixed(2)})`);
+  document.title = clock(l) + ' · ' + (st.mode === 'focus' ? 'Stillness' : 'Rest');
 }
 function tick() {
   step(); paintDial();
-  const key = st.mode + st.running; if (key !== lastKey) { lastKey = key; paint(); }
+  const key = st.mode + st.running; if (key !== lastKey) { const prev = lastKey; lastKey = key; paint(); phaseChanged(prev, key); }
   const m = Math.floor(Date.now() / 60000); if (sideDirty || (st.running && st.mode === 'focus' && m !== lastSideMin)) { lastSideMin = m; renderLog(); }
+  rotateTimer();
 }
 function paint() {
   const foc = st.mode === 'focus';
   document.body.classList.toggle('is-break', !foc); document.body.classList.toggle('is-running', st.running);
-  $('#phase').textContent = foc ? 'At the helm' : 'Shore leave';
-  $('#l-main').textContent = st.running ? 'Drop anchor' : (st.remaining < st.total ? 'Weigh anchor' : (foc ? 'Set sail' : 'Go ashore'));
-  $('#i-main').innerHTML = st.running ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
+  $('#phase').textContent = foc ? 'Stillness' : 'Rest';
+  $('#kanji').textContent = foc ? '静' : '休';
+  $('#l-main').textContent = st.running ? 'Pause' : (st.remaining < st.total ? 'Resume' : 'Begin');
+  $('#i-main').innerHTML = st.running ? '<path d="M8 5h3v14H8zM13 5h3v14h-3z"/>' : '<path d="M8 5v14l11-7z"/>';
   const end = st.running ? new Date(st.endsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-  $('#sub').textContent = st.running ? (foc ? 'bell at ' : 'back at the helm ') + end : (foc ? cfg.focus + ' minute watch' : cfg.brk + ' minutes ashore');
-  $('#hint').textContent = !foc ? (st.running ? 'Step away from the desk. Water, air, stretch.' : 'Shore leave is waiting.') : st.running ? '' : 'The tide waits for no one.';
+  $('#sub').textContent = st.running ? (foc ? 'the bell sounds at ' : 'return at ') + end : (foc ? cfg.focus + ' minutes of focus' : cfg.brk + ' minutes of rest');
+  $('#hint').textContent = !foc ? (st.running ? 'Leave the desk. Breathe. Drink water.' : 'Rest awaits.') : st.running ? '' : 'Enter the garden when you are ready.';
   paintDial(); sideDirty = true;
 }
 
-/* ---------------- the captain's log (sidebar) ---------------- */
+/* ---------------- log ---------------- */
 let calY = new Date().getFullYear(), calM = new Date().getMonth(), sel = keyOf(new Date());
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 function stats() {
@@ -148,29 +137,69 @@ function renderLog() {
   }
   const r = days.get(sel) || { ms: 0, sessions: 0 };
   $('#log').innerHTML = `<div class="glass">
-    <h2>Ship's log</h2>
+    <h2>Record of hours</h2>
     <div class="tday"><b>${hm(s.today)}</b><span>today</span></div>
-    <div class="trio"><div><b>${s.sessions}</b><span>watches</span></div><div><b>${hm(s.week)}</b><span>this week</span></div><div><b>${s.streak}</b><span>day streak</span></div></div>
+    <div class="trio"><div><b>${s.sessions}</b><span>sessions</span></div><div><b>${hm(s.week)}</b><span>this week</span></div><div><b>${s.streak}</b><span>day streak</span></div></div>
     <div class="rule"></div>
-    <div class="calh"><button class="nb" data-a="mon" data-v="-1" aria-label="Previous month"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div><h3>${MONTHS[calM]} ${calY}</h3><p>${hm(mt)} logged</p></div><button class="nb" data-a="mon" data-v="1" aria-label="Next month"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+    <div class="calh"><button class="nb" data-a="mon" data-v="-1" aria-label="Previous month"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div><h3>${MONTHS[calM]} ${calY}</h3><p>${hm(mt)} recorded</p></div><button class="nb" data-a="mon" data-v="1" aria-label="Next month"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
     <div class="cal">${['M','T','W','T','F','S','S'].map((w) => `<i class="wd">${w}</i>`).join('')}${cells}</div>
     <div class="legend"><span><i class="sw l1"></i>&lt;1h</span><span><i class="sw l2"></i>1–3h</span><span><i class="sw l3"></i>3–5h</span><span><i class="sw l4"></i>5h+</span></div>
     <div class="rule"></div>
-    <div class="entry"><h3>${esc(parseKey(sel).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h3><p><b>${hm(r.ms)}</b> logged · <b>${r.sessions}</b> watch${r.sessions === 1 ? '' : 'es'}</p>
+    <div class="entry"><h3>${esc(parseKey(sel).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</h3><p><b>${hm(r.ms)}</b> recorded · <b>${r.sessions}</b> session${r.sessions === 1 ? '' : 's'}</p>
       <div class="adj"><span>Correct</span><button data-a="adj" data-v="-15">−15</button><button data-a="adj" data-v="-5">−5</button><button data-a="adj" data-v="5">+5</button><button data-a="adj" data-v="15">+15</button><button data-a="adj" data-v="50">+50</button><span>min</span></div></div>
     <div class="foot"><span>Month<b>${hm(s.month)}</b></span><span>Daily avg<b>${hm(s.avg)}</b></span><span>Best day<b>${s.best ? hm(s.best.ms) : '—'}</b></span></div>
   </div>`;
 }
 
-/* ---------------- background ---------------- */
-let bgUrl = null;
+/* ---------------- your images: gallery, slideshow, drift, crop ---------------- */
+let imgs = [], urls = new Map(), cur = -1, front = 'a', lastSwap = Date.now();
+async function loadImgs() { try { imgs = (await DB.getMeta('imgs')) || []; } catch { imgs = []; } }
+async function urlFor(id) { if (urls.has(id)) return urls.get(id); const b = await DB.getMeta('img:' + id); if (!b) return null; const u = URL.createObjectURL(b); urls.set(id, u); return u; }
+function applyFrame() {
+  const r = document.documentElement.style;
+  r.setProperty('--dim', cfg.dim); r.setProperty('--zoom', cfg.zoom); r.setProperty('--px', cfg.posX + '%'); r.setProperty('--py', cfg.posY + '%');
+  document.body.classList.toggle('drift', !!cfg.drift);
+}
+async function show(i) {
+  if (!imgs.length) return;
+  i = ((i % imgs.length) + imgs.length) % imgs.length; if (i === cur && $('#bg' + front).style.backgroundImage) return;
+  const u = await urlFor(imgs[i].id); if (!u) return;
+  const next = front === 'a' ? 'b' : 'a', el = $('#bg' + next);
+  el.style.backgroundImage = `url("${u}")`; el.classList.remove('kb'); void el.offsetWidth; el.classList.add('kb');
+  el.classList.add('on'); $('#bg' + front).classList.remove('on'); front = next; cur = i; lastSwap = Date.now();
+}
 async function applyBackground() {
-  if (bgUrl) { URL.revokeObjectURL(bgUrl); bgUrl = null; }
-  $('#bgimg').style.backgroundImage = '';
-  if (cfg.custom && dbOk) { try { const blob = await DB.getMeta('bg'); if (blob) { bgUrl = URL.createObjectURL(blob); $('#bgimg').style.backgroundImage = `url("${bgUrl}")`; } } catch {} }
-  document.body.classList.toggle('has-custom', !!bgUrl);
-  document.documentElement.style.setProperty('--dim', cfg.dim);
-  if (typeof Sea !== 'undefined') Sea.animate(cfg.fx && !bgUrl);   // no need to render the sea behind your own image
+  applyFrame();
+  const mine = cfg.bgMode === 'images' && imgs.length > 0;
+  document.body.classList.toggle('has-images', mine);
+  if (mine) { cur = -1; await show(st.mode === 'break' && cfg.rotate === 'phase' && imgs.length > 1 ? 1 : 0); }
+}
+function phaseChanged(prev, key) {
+  if (!(cfg.bgMode === 'images' && imgs.length > 1)) return;
+  if (cfg.rotate === 'phase' && prev && prev[0] !== key[0]) show(st.mode === 'break' ? 1 : 0);
+  if (cfg.rotate === 'session' && prev && prev.startsWith('break') && key === 'focustrue') show(cur + 1);
+  if (cfg.rotate === 'session' && prev === 'focusfalse' && key === 'focustrue' && st.remaining >= st.total - 2000) show(cur + 1);
+}
+function rotateTimer() {
+  if (!(cfg.bgMode === 'images' && imgs.length > 1)) return;
+  const mins = { m5: 5, m15: 15, m30: 30 }[cfg.rotate];
+  if (mins && Date.now() - lastSwap > mins * 60000) show(cur + 1);
+}
+async function addImages(files) {
+  let n = 0;
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) continue;
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    try { await DB.setMeta('img:' + id, f); imgs.push({ id, name: f.name }); n++; } catch { toast('Could not store ' + f.name + ' (storage full?)'); }
+  }
+  await DB.setMeta('imgs', imgs); cfg.bgMode = 'images'; saveCfg();
+  toast(n + ' image' + (n === 1 ? '' : 's') + ' added'); await applyBackground(); openSettings();
+}
+async function removeImage(id) {
+  imgs = imgs.filter((x) => x.id !== id); await DB.setMeta('imgs', imgs); await DB.setMeta('img:' + id, null);
+  if (urls.has(id)) { URL.revokeObjectURL(urls.get(id)); urls.delete(id); }
+  if (!imgs.length) cfg.bgMode = 'garden', saveCfg();
+  await applyBackground(); openSettings();
 }
 
 /* ---------------- dialogs ---------------- */
@@ -184,33 +213,43 @@ function ask(title, html, buttons) {
     m.onclick = (e) => { if (e.target === m) done(null); };
   });
 }
-function openSettings() {
+async function openSettings() {
   const m = $('#modal'), p = $('.panel', m); m.dataset.kind = 'settings'; p.classList.remove('small');
   const sw = (k, l, sub) => `<label class="row"><span>${l}${sub ? `<small>${sub}</small>` : ''}</span><input type="checkbox" data-c="${k}" ${cfg[k] ? 'checked' : ''}></label>`;
+  const rng = (k, l, min, max, step) => `<label class="row"><span>${l}</span><input type="range" min="${min}" max="${max}" step="${step}" data-c="${k}" value="${cfg[k]}"></label>`;
+  let thumbs = '';
+  for (const im of imgs) { const u = await urlFor(im.id); thumbs += `<div class="thumb${imgs.indexOf(im) === cur && cfg.bgMode === 'images' ? ' cur' : ''}" style="background-image:url('${u}')" data-a="showimg" data-v="${imgs.indexOf(im)}" title="${esc(im.name)}"><button data-a="rmimg" data-v="${im.id}" aria-label="Remove">×</button></div>`; }
+  const opt = (v, l) => `<option value="${v}" ${cfg.rotate === v ? 'selected' : ''}>${l}</option>`;
   p.innerHTML = `<div class="ph"><h3 id="m-title">Settings</h3><button class="x" data-a="close" aria-label="Close">×</button></div>
   <div class="cols">
     <div>
       <h4>Timer</h4>
       <label class="row"><span>Focus</span><span><input type="number" min="1" max="180" data-c="focus" value="${cfg.focus}"> min</span></label>
-      <label class="row"><span>Break</span><span><input type="number" min="1" max="60" data-c="brk" value="${cfg.brk}"> min</span></label>
-      ${sw('auto', 'Start the next focus automatically', 'Off: after the break the timer waits for you')}
-      ${sw('notify', 'Notification when the bell rings', 'Only if this tab is in the background')}
+      <label class="row"><span>Rest</span><span><input type="number" min="1" max="60" data-c="brk" value="${cfg.brk}"> min</span></label>
+      ${sw('auto', 'Begin the next focus automatically', 'Off: after rest the timer waits for you')}
+      ${sw('notify', 'Notification when the bell sounds', 'Only if this tab is in the background')}
       ${sw('wake', 'Keep the screen awake while running')}
-      <label class="row"><span>Bell volume</span><input type="range" min="0" max="1" step="0.05" data-c="vol" value="${cfg.vol}"></label>
-      <button class="btn full" data-a="test">Ring the ship's bell</button>
-    </div>
-    <div>
-      <h4>Background</h4>
-      <div class="g2"><button class="btn ${cfg.custom ? '' : 'pri'}" data-a="bg-scene">Night sea</button><button class="btn ${cfg.custom ? 'pri' : ''}" data-a="bg-pick">${cfg.custom ? 'Change my image' : 'My own image…'}</button></div>
-      <p class="note">Your own image stays in this browser only — it is never uploaded or added to the website.</p>
-      <label class="row"><span>Darken background</span><input type="range" min="0" max="0.8" step="0.05" data-c="dim" value="${cfg.dim}"></label>
-      ${sw('fx', 'Animated sea', 'Turn off to save battery — shows a still frame')}
-      <h4 style="margin-top:18px">Log</h4>
+      ${rng('vol', 'Bell volume', 0, 1, .05)}
+      <button class="btn full" data-a="test">Strike the bell</button>
+      <h4 style="margin-top:20px">Record</h4>
       <div class="g2"><button class="btn" data-a="export">Export backup</button><button class="btn" data-a="import">Import backup</button></div>
       <button class="btn full dng" data-a="wipe">Delete all history…</button>
     </div>
+    <div>
+      <h4>Background</h4>
+      <div class="g2"><button class="btn ${cfg.bgMode === 'garden' ? 'pri' : ''}" data-a="mode" data-v="garden">Garden</button><button class="btn ${cfg.bgMode === 'images' ? 'pri' : ''}" data-a="mode" data-v="images" ${imgs.length ? '' : 'disabled'}>My images</button></div>
+      <div class="thumbs">${thumbs}<button class="thumb add" data-a="addimg">+ Add</button></div>
+      <p class="note">Images are saved in this browser only — never uploaded. Click one to show it.</p>
+      <label class="row"><span>Change image</span><select data-c="rotate">${opt('session', 'Each new session')}${opt('phase', 'Image 1 focus · image 2 rest')}${opt('m5', 'Every 5 minutes')}${opt('m15', 'Every 15 minutes')}${opt('m30', 'Every 30 minutes')}${opt('off', 'Never')}</select></label>
+      ${rng('zoom', 'Zoom (crop edges / watermarks)', 1, 1.6, .01)}
+      ${rng('posX', 'Position ←→', 0, 100, 1)}
+      ${rng('posY', 'Position ↑↓', 0, 100, 1)}
+      ${rng('dim', 'Darken', 0, .8, .05)}
+      ${sw('drift', 'Slow drift', 'A gentle push-in on the image')}
+      ${sw('fx', 'Petals, mist and light', 'Living layers over any background')}
+    </div>
   </div>
-  <p class="keys">Space start/pause · R reset · S skip · F focus mode · Esc close</p>`;
+  <p class="keys">Space begin/pause · R reset · S skip · F focus mode · Esc close</p>`;
   m.hidden = false; m.onclick = (e) => { if (e.target === m) closeModal(); };
 }
 function closeModal() { $('#modal').hidden = true; $('#modal').onclick = null; }
@@ -220,16 +259,16 @@ function exportJSON() {
   flush();
   const entries = [...days.values()].filter((r) => r.ms > 0 || r.sessions > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'focus-timer', format: 1, exportedAt: new Date().toISOString(), entries }, null, 2)], { type: 'application/json' }));
-  a.download = `ships-log-${keyOf(new Date())}.json`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  a.download = `garden-record-${keyOf(new Date())}.json`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   toast(`Exported ${entries.length} days`);
 }
 async function importJSON(file) {
   let rows;
   try { const j = JSON.parse(await file.text()); rows = (Array.isArray(j) ? j : j.entries).filter((r) => isKey(r.date) && isFinite(r.ms) && r.ms >= 0).map((r) => ({ date: r.date, ms: Math.round(r.ms), sessions: Math.max(0, parseInt(r.sessions) || 0) })); if (!rows.length) throw 0; }
   catch { return ask('Could not read that file', 'It is not a backup from this timer.', [{ label: 'OK', value: 0, cls: 'pri' }]); }
-  const c = await ask('Import backup?', `<p>${rows.length} days in the file. <b>Merge</b> keeps your current log and replaces any date also in the file. <b>Replace all</b> wipes this browser's log first.</p>`, [{ label: 'Merge', value: 'merge', cls: 'pri' }, { label: 'Replace all', value: 'replace', cls: 'dng' }, { label: 'Cancel', value: null }]);
+  const c = await ask('Import backup?', `<p>${rows.length} days in the file. <b>Merge</b> keeps your current record and replaces any date also in the file. <b>Replace all</b> wipes this browser's record first.</p>`, [{ label: 'Merge', value: 'merge', cls: 'pri' }, { label: 'Replace all', value: 'replace', cls: 'dng' }, { label: 'Cancel', value: null }]);
   if (!c) return;
-  try { await flush(); await (c === 'replace' ? DB.replaceAll(rows) : DB.merge(rows)); days = new Map((await DB.all()).map((r) => [r.date, r])); toast('Log imported'); paint(); renderLog(); }
+  try { await flush(); await (c === 'replace' ? DB.replaceAll(rows) : DB.merge(rows)); days = new Map((await DB.all()).map((r) => [r.date, r])); toast('Record imported'); paint(); renderLog(); }
   catch { toast('Import failed — nothing changed'); }
 }
 
@@ -240,12 +279,14 @@ const A = {
   adj: (el) => { const r = rec(sel); r.ms = Math.max(0, r.ms + +el.dataset.v * 60000); dirty.add(sel); flush(); renderLog(); },
   test: () => { audio(); strike(0); },
   close: () => closeModal(),
-  'bg-scene': async () => { cfg.custom = false; saveCfg(); try { await DB.setMeta('bg', null); } catch {} await applyBackground(); openSettings(); },
-  'bg-pick': () => $('#imgfile').click(),
+  mode: async (el) => { cfg.bgMode = el.dataset.v; saveCfg(); await applyBackground(); openSettings(); },
+  addimg: () => $('#imgfile').click(),
+  rmimg: (el) => removeImage(el.dataset.v),
+  showimg: async (el) => { cfg.bgMode = 'images'; saveCfg(); document.body.classList.add('has-images'); await show(+el.dataset.v); openSettings(); },
   export: () => exportJSON(),
   import: () => $('#file').click(),
   wipe: async () => {
-    const c = await ask('Delete all history?', 'Every logged day is deleted from this browser. This cannot be undone.', [{ label: 'Export a backup first', value: 'x', cls: 'pri' }, { label: 'Delete', value: 'del', cls: 'dng fill' }, { label: 'Cancel', value: null }]);
+    const c = await ask('Delete all history?', 'Every recorded day is deleted from this browser. This cannot be undone.', [{ label: 'Export a backup first', value: 'x', cls: 'pri' }, { label: 'Delete', value: 'del', cls: 'dng fill' }, { label: 'Cancel', value: null }]);
     if (c === 'x') return exportJSON();
     if (c !== 'del') return;
     try { await DB.clear(); days.clear(); dirty.clear(); toast('History deleted'); paint(); renderLog(); } catch { toast('Could not delete'); }
@@ -256,29 +297,26 @@ $('#b-reset').onclick = reset; $('#b-skip').onclick = skip;
 $('#b-settings').onclick = openSettings;
 const focusMode = () => document.body.classList.toggle('zen');
 $('#b-focus').onclick = focusMode;
-document.addEventListener('click', (e) => { const el = e.target.closest('[data-a]'); if (el && A[el.dataset.a] && !el.disabled) A[el.dataset.a](el); });
-document.addEventListener('input', (e) => { if (e.target.dataset.c === 'dim') { cfg.dim = +e.target.value; document.documentElement.style.setProperty('--dim', cfg.dim); } });
+document.addEventListener('click', (e) => { if (e.target.closest('[data-a="rmimg"]')) { e.stopPropagation(); A.rmimg(e.target.closest('[data-a="rmimg"]')); return; } const el = e.target.closest('[data-a]'); if (el && A[el.dataset.a] && !el.disabled) A[el.dataset.a](el); });
+document.addEventListener('input', (e) => { const k = e.target.dataset.c; if (['zoom', 'posX', 'posY', 'dim'].includes(k)) { cfg[k] = +e.target.value; applyFrame(); } });
 document.addEventListener('change', (e) => {
   const el = e.target, k = el.dataset.c; if (!k) return;
   if (el.type === 'checkbox') cfg[k] = el.checked;
-  else if (k === 'vol' || k === 'dim') cfg[k] = +el.value;
+  else if (el.tagName === 'SELECT') cfg[k] = el.value;
+  else if (['vol', 'dim', 'zoom', 'posX', 'posY'].includes(k)) cfg[k] = +el.value;
   else { const v = Math.min(+el.max, Math.max(1, Math.round(+el.value) || 1)); cfg[k] = v; el.value = v; }
   if (k === 'notify' && el.checked && 'Notification' in window) Notification.requestPermission().then((p) => { if (p !== 'granted') { cfg.notify = false; el.checked = false; saveCfg(); toast('Notifications blocked'); } });
-  if (k === 'fx') Sea.animate(cfg.fx && !bgUrl);
+  if (k === 'fx') Garden.overlay(cfg.fx);
+  if (k === 'drift') applyFrame();
   saveCfg();
   if ((k === 'focus' && st.mode === 'focus' || k === 'brk' && st.mode === 'break') && !st.running && st.remaining === st.total) { st.total = st.remaining = phaseMs(st.mode); saveSt(); }
   paint();
 });
-$('#imgfile').addEventListener('change', async (e) => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  if (!f.type.startsWith('image/')) return toast('Pick an image file');
-  try { await DB.setMeta('bg', f); cfg.custom = true; saveCfg(); await applyBackground(); openSettings(); toast('Background set'); }
-  catch { toast('Could not save that image'); }
-});
+$('#imgfile').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addImages(fs); });
 $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importJSON(f); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (!$('#modal').hidden && $('#modal').dataset.kind === 'settings') closeModal(); else if (document.body.classList.contains('zen')) focusMode(); return; }
-  if (e.target.matches('input,textarea') || !$('#modal').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.matches('input,textarea,select') || !$('#modal').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === 'Space') { e.preventDefault(); st.running ? pause() : start(); }
   else if (e.key === 'r' || e.key === 'R') reset();
   else if (e.key === 's' || e.key === 'S') skip();
@@ -287,18 +325,24 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) { step(); saveSt(); flush(); } else { tick(); wake(); } });
 addEventListener('pagehide', () => { step(); saveSt(); flush(); });
 
-/* static dial: a marine chronometer bezel */
+/* static mandala: 108 beads, a ring of lotus petals, eight markers */
 (() => {
-  let g = ''; for (let i = 0; i < 120; i++) { const a = (i / 120) * 2 * Math.PI, big = i % 10 === 0, mid = i % 2 === 0, r1 = big ? 136 : mid ? 139 : 141; g += `<line x1="${(r1 * Math.sin(a)).toFixed(2)}" y1="${(-r1 * Math.cos(a)).toFixed(2)}" x2="${(144 * Math.sin(a)).toFixed(2)}" y2="${(-144 * Math.cos(a)).toFixed(2)}" class="${big ? 'tk big' : 'tk'}"/>`; }
-  $('#ticks').innerHTML = g; $('#prog').style.strokeDasharray = C.toFixed(2);
+  let b = ''; for (let i = 0; i < 108; i++) { const a = (i / 108) * 2 * Math.PI, big = i % 27 === 0; b += `<circle cx="${(144 * Math.sin(a)).toFixed(2)}" cy="${(-144 * Math.cos(a)).toFixed(2)}" r="${big ? 2.6 : 1.05}" class="${big ? 'bead big' : 'bead'}"/>`; }
+  $('#beads').innerHTML = b;
+  let pt = ''; for (let i = 0; i < 36; i++) pt += `<path d="M0 -163 Q6 -169 0 -177 Q-6 -169 0 -163Z" transform="rotate(${i * 10})"/>`;
+  $('#petals').innerHTML = pt;
+  let mk = ''; for (let i = 0; i < 8; i++) mk += `<path d="M0 -133 L2.6 -129 L0 -125 L-2.6 -129Z" transform="rotate(${i * 45 + 22.5})"/>`;
+  $('#marks').innerHTML = mk;
+  $('#prog').style.strokeDasharray = C.toFixed(2);
 })();
 
 /* ---------------- boot ---------------- */
 (async () => {
-  Sea.init($('#sea'), $('#ship'), 0.6);
+  $('#scene').innerHTML = Garden.svg();
+  Garden.init($('#fx')); Garden.overlay(cfg.fx);
   try { days = new Map((await DB.all()).map((r) => [r.date, r])); dbOk = true; }
-  catch (e) { toast('Storage unavailable — the log will not be saved'); console.error(e); }
-  await applyBackground(); step(); saveSt(); paint(); renderLog();
+  catch (e) { toast('Storage unavailable — the record will not be saved'); console.error(e); }
+  await loadImgs(); await applyBackground(); step(); saveSt(); paint(); renderLog();
   if (st.running && st.mode === 'focus') document.addEventListener('pointerdown', () => { audio(); scheduleBell(); }, { once: true });
   setInterval(tick, 250);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(() => {});
