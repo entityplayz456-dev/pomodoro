@@ -4,11 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#06110b">
-<meta name="description" content="The Forbidden Garden — a 50/10 focus timer with a record of your study hours.">
+<meta name="description" content="The Forbidden Garden — an ancient sanctuary with a 50/10 focus timer and a record of your study hours.">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <title>The Forbidden Garden</title>
 <link rel="preload" href="fonts/cormorant-garamond-latin-300-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="bg/sanctuary.webp" as="image" media="(min-width: 1401px)">
+<link rel="preload" href="bg/sanctuary-1600.webp" as="image" media="(max-width: 1400px)">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,7 +18,7 @@
 <div class="bg" id="bga" aria-hidden="true"></div>
 <div class="bg" id="bgb" aria-hidden="true"></div>
 <div id="rays" aria-hidden="true"><i></i><i></i><i></i></div>
-<div id="mist" aria-hidden="true"><i></i><i></i><i></i></div>
+<div id="mist" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <canvas id="fx" aria-hidden="true"></canvas>
 <div id="shade" aria-hidden="true"></div>
 
@@ -24,6 +26,7 @@
   <header class="top">
     <div class="brand"><b>The Forbidden Garden</b><span>禁断の庭 · a record of quiet hours</span></div>
     <div class="tools">
+      <button class="tool sound" id="b-sound" aria-pressed="false" title="Let the garden sound (M)" aria-label="Play garden sounds"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="w1" d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path class="w2" d="M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
       <button class="tool" id="b-focus" title="Focus mode (F)" aria-label="Focus mode"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       <button class="tool" id="b-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
     </div>
@@ -33,16 +36,21 @@
     <section class="altar">
       <div class="dial">
         <div class="disc"></div>
-        <svg viewBox="-190 -190 380 380" aria-hidden="true">
-          <defs><filter id="headGlow" x="-300%" y="-300%" width="700%" height="700%"><feGaussianBlur stdDeviation="5"/></filter></defs>
-          <g class="petals" id="petals"></g>
+        <div class="lotus-ring" aria-hidden="true"><svg viewBox="-190 -190 380 380"><g class="petals" id="petals"></g></svg></div>
+        <svg class="orn" viewBox="-190 -190 380 380" aria-hidden="true">
+          <circle r="186" class="hair faint"/>
           <circle r="156" class="hair"/>
           <circle r="138" class="hair faint"/>
           <circle r="120" class="hair faint2"/>
+          <g id="ticks" class="ticks"></g>
+          <g id="geo" class="geo"></g>
           <g id="beads"></g>
           <g id="marks" class="marks"></g>
+        </svg>
+        <svg class="track" viewBox="-190 -190 380 380" aria-hidden="true">
+          <defs><radialGradient id="hg"><stop offset="0" stop-color="currentColor" stop-opacity=".75"/><stop offset=".4" stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient></defs>
           <circle id="prog" r="156" class="prog" transform="rotate(-90)"/>
-          <g id="head"><circle r="11" class="headglow" filter="url(#headGlow)"/><circle r="3.4" class="headdot"/></g>
+          <g id="head"><circle r="12" fill="url(#hg)"/><circle r="3.1" class="headdot"/></g>
         </svg>
         <div class="center">
           <div class="kanji" id="kanji">静</div>
@@ -57,6 +65,7 @@
         <button class="ctl" id="b-skip" title="Skip (S)"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM17 5v14"/></svg><span>Skip</span></button>
       </div>
       <p class="hint" id="hint"></p>
+      <p class="sound-pill">Click anywhere to let the garden sound</p>
     </section>
     <aside class="log" id="log"></aside>
   </main>

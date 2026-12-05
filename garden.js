@@ -1,118 +1,209 @@
 'use strict';
 /* The Forbidden Garden — background layers. Purely decorative; never touches timer or log.
-   1) an original painted-in-code jade garden (default)
+   1) the sanctuary: an original painting stored with the app (default)
    2) your own images (slideshow, slow drift, crop/zoom), stored only in this browser
    3) living overlays on top of either: drifting petals, golden motes, light shafts, mist */
 const Garden = (() => {
-  let seed = 3; const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
-  const r = (a, b) => a + rnd() * (b - a), f = (n) => n.toFixed(1);
-
-  function bokeh(n, x0, x1, y0, y1, rr, cols, op) {
-    let s = '';
-    for (let i = 0; i < n; i++) s += `<circle cx="${f(r(x0, x1))}" cy="${f(r(y0, y1))}" r="${f(r(rr[0], rr[1]))}" fill="${cols[i % cols.length]}" opacity="${f(r(op[0], op[1]))}"/>`;
-    return s;
-  }
-  function trunk(x, w, lean, col) {
-    const top = -40, pts = [];
-    for (let i = 0; i <= 10; i++) { const t = i / 10, y = 1100 - t * (1100 - top), off = Math.sin(t * 5 + x) * 26 * t + lean * t * 140, ww = w * (1 - t * 0.55); pts.push([x + off - ww / 2, y], [x + off + ww / 2, y]); }
-    const L = pts.filter((_, i) => i % 2 === 0), R = pts.filter((_, i) => i % 2 === 1).reverse();
-    return `<path d="M${[...L, ...R].map((p) => f(p[0]) + ' ' + f(p[1])).join(' L')}Z" fill="${col}"/>`;
-  }
-  function vine(x, y0, len) {
-    let s = `<path d="M${f(x)} ${f(y0)} q${f(r(-20, 20))} ${f(len / 2)} ${f(r(-10, 10))} ${f(len)}" stroke="#1f3a24" stroke-width="${f(r(1.2, 2.6))}" fill="none"/>`;
-    for (let k = 0; k < len / 16; k++) { const cx = x + r(-8, 8), cy = y0 + k * 16; s += `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(r(3, 6))}" ry="${f(r(2, 4))}" fill="${['#2f5a35', '#3f7044', '#24472a'][k % 3]}" opacity=".9"/>`; if (rnd() < 0.22) s += `<circle cx="${f(cx + r(-6, 6))}" cy="${f(cy)}" r="${f(r(2.5, 5))}" fill="${['#d2465a', '#e88aa6', '#efe3d0', '#8f6fc6', '#e9884a'][Math.floor(r(0, 5))]}"/>`; }
-    return s;
-  }
-  function figure(x, y, s, op) {   // a weathered seated statue, seen only as a soft shape in the mist
-    return `<g transform="translate(${x} ${y}) scale(${s})" opacity="${op}">
-      <ellipse cx="0" cy="-330" rx="70" ry="84" /><ellipse cx="0" cy="-418" rx="34" ry="26"/>
-      <path d="M-66 -300 Q-74 -250 -60 -230 L-52 -300Z M66 -300 Q74 -250 60 -230 L52 -300Z"/>
-      <path d="M-60 -250 Q-170 -230 -200 -120 Q-230 -10 -260 40 L260 40 Q230 -10 200 -120 Q170 -230 60 -250Z"/>
-      <path d="M-260 40 Q-280 90 -240 110 L240 110 Q280 90 260 40Z"/></g>`;
-  }
+  /* ---------- the sanctuary: an original painted background (bg/sanctuary*.webp) ----------
+     #scene is sized to exactly the area the image covers on screen, so the living lights placed
+     inside it (lantern flames, the glow on the great face, the light shafts) stay pinned to the
+     painting at any window size or aspect ratio. */
+  const IMG_W = 2560, IMG_H = 1440;
+  const LIGHTS = [   // [x%, y%, size (vw of image), class]
+    [64.6, 29.6, 26, 'aura'], [52.34, 72.2, 9, 'lamp'], [20.3, 76.1, 8, 'lamp l2'], [73.8, 66.4, 5, 'lamp l3'],
+  ];
   function svg() {
-    seed = 3;
-    const greens = ['#0f2a1c', '#14361f', '#1b4428', '#0b2016', '#23522f'];
-    const flowers = ['#c2203a', '#e04a62', '#f2a0b8', '#efe6d4', '#9a76d6', '#6f5aa8', '#e8813f', '#f0b44a'];
-    let vines = ''; for (let i = 0; i < 26; i++) vines += vine(r(0, 1920), r(-20, 120), r(120, 420));
-    return `<svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
-<defs>
-  <radialGradient id="g-light" cx=".55" cy=".3" r=".75"><stop offset="0" stop-color="#bfe8c8"/><stop offset=".22" stop-color="#5fae7a"/><stop offset=".55" stop-color="#1d5a3a"/><stop offset="1" stop-color="#06140d"/></radialGradient>
-  <filter id="gb2"><feGaussianBlur stdDeviation="2"/></filter><filter id="gb6"><feGaussianBlur stdDeviation="6"/></filter>
-  <filter id="gb14"><feGaussianBlur stdDeviation="14"/></filter><filter id="gb30" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="30"/></filter>
-  <filter id="moss" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".012 .02" numOctaves="4" seed="5" result="t"/><feDiffuseLighting in="t" lighting-color="#cfe6b0" surfaceScale="3"><feDistantLight azimuth="240" elevation="40"/></feDiffuseLighting><feComposite in2="SourceGraphic" operator="arithmetic" k1="1.1" k2="0" k3="0" k4="0"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-</defs>
-<rect width="1920" height="1080" fill="url(#g-light)"/>
-<g filter="url(#gb30)" opacity=".75">${bokeh(70, 0, 1920, -50, 900, [40, 130], greens, [.4, .9])}</g>
-<g filter="url(#gb14)" opacity=".85">${trunk(260, 120, .2, '#0c2416')}${trunk(820, 80, -.15, '#10301c')}${trunk(1500, 140, .1, '#0b2214')}${trunk(1800, 90, -.2, '#0e2a19')}</g>
-<g filter="url(#gb6)" fill="#0d2618">${figure(1150, 900, 1.25, .55)}${figure(380, 960, .8, .45)}</g>
-<g filter="url(#gb14)" opacity=".7">${bokeh(110, 0, 1920, 0, 1000, [6, 22], flowers, [.35, .85])}</g>
-<g opacity=".9">${trunk(70, 170, .05, '#081a10')}${trunk(1880, 190, -.05, '#07170e')}</g>
-<rect x="0" y="0" width="160" height="1080" fill="#0a1d12" filter="url(#moss)" opacity=".55"/><rect x="1760" y="0" width="160" height="1080" fill="#0a1d12" filter="url(#moss)" opacity=".55"/>
-<g filter="url(#gb6)" opacity=".55">${vines}</g>
-<g filter="url(#gb6)">${bokeh(46, 0, 1920, 880, 1080, [14, 40], flowers, [.55, .95])}</g>
-<g filter="url(#gb30)">${bokeh(14, 0, 1920, 930, 1120, [60, 120], ['#b8183a', '#d84a66', '#efe2cf', '#7f5fc0'], [.5, .8])}</g>
-</svg>`;
+    return '<div class="shafts"><i></i><i></i><i></i></div>' + LIGHTS.map(([x, y, s, c]) => `<b class="${c}" style="left:${x}%;top:${y}%;--s:${s}"></b>`).join('');
+  }
+  function place(el, focusX) {   // emulate background-size:cover with a horizontal focus point
+    const vw = innerWidth, vh = innerHeight, k = Math.max(vw / IMG_W, vh / IMG_H), w = IMG_W * k, h = IMG_H * k;
+    const fx = focusX == null ? .5 : focusX;
+    el.style.width = w + 'px'; el.style.height = h + 'px';
+    el.style.left = Math.min(0, Math.max(vw - w, vw / 2 - w * fx)) + 'px'; el.style.top = (vh - h) / 2 + 'px';
   }
 
-  /* ---------- living overlay: petals, motes, light shafts ---------- */
-  let cv, cx, parts = [], raf = 0, W = 0, H = 0;
-  const PET = ['#c2203a', '#e04a62', '#f2a0b8', '#f4ece0', '#a588dc', '#e8813f'];
-  function resize() { const d = Math.min(devicePixelRatio, 1.5); W = cv.width = innerWidth * d; H = cv.height = innerHeight * d; }
-  function petal(init) { const d = W / 1600; return { k: 'p', x: Math.random() * W * 1.1, y: init ? Math.random() * H : -20, vx: (-.2 - Math.random() * .5) * d, vy: (.35 + Math.random() * .6) * d, s: (4 + Math.random() * 6) * d, rot: Math.random() * 6, vr: (Math.random() - .5) * .03, ph: Math.random() * 6, c: PET[Math.floor(Math.random() * PET.length)], a: .55 + Math.random() * .4 }; }
-  function mote(init) { const d = W / 1600; return { k: 'm', x: Math.random() * W, y: init ? Math.random() * H : H + 10, vx: (Math.random() - .5) * .15 * d, vy: -(.1 + Math.random() * .25) * d, s: (.8 + Math.random() * 1.8) * d, ph: Math.random() * 6, a: .25 + Math.random() * .5 }; }
-  function frame() {
-    raf = requestAnimationFrame(frame); cx.clearRect(0, 0, W, H);
-    const t = performance.now() / 1000;
+  /* ---------- living overlay: falling petals and golden dust ----------
+     Adaptive: the count scales with screen area and device strength, drawing is capped at ~30 fps,
+     it stops entirely while the tab is hidden, and it is off under prefers-reduced-motion. */
+  let cv, cx, parts = [], raf = 0, W = 0, H = 0, D = 1, on = false, last = 0, slow = 0, budget = 1;
+  const PET = [[150, 26, 46], [118, 22, 40], [236, 226, 210], [206, 142, 152], [176, 74, 92]];   // crimson, burgundy, ivory, muted pink, rose
+  const lite = () => document.body.classList.contains('lite');
+  function resize() { D = Math.min(devicePixelRatio || 1, 1.5); W = cv.width = Math.round(innerWidth * D); H = cv.height = Math.round(innerHeight * D); }
+  function petal(init) {
+    const z = .45 + Math.random() * .55, k = W / 1600;   // z: depth — far petals are smaller, slower and fainter
+    return { k: 'p', z, x: Math.random() * W * 1.15, y: init ? Math.random() * H : -20 * D, vx: (-8 - Math.random() * 16) * k * z, vy: (16 + Math.random() * 20) * k * z,
+      s: (3.2 + Math.random() * 4.5) * k * z * 1.4, rot: Math.random() * 6, vr: (Math.random() - .5) * .9, ph: Math.random() * 6, sw: 10 + Math.random() * 18, c: PET[Math.floor(Math.random() * PET.length)], a: (.45 + Math.random() * .4) * (.5 + z * .5) };
+  }
+  function mote(init) { const k = W / 1600; return { k: 'm', x: Math.random() * W, y: init ? Math.random() * H : H + 10, vx: (Math.random() - .5) * 4 * k, vy: -(3 + Math.random() * 7) * k, s: (.6 + Math.random() * 1.2) * k * D, ph: Math.random() * 6, a: .2 + Math.random() * .4 }; }
+  function counts() {
+    const area = Math.min(2.2, (innerWidth * innerHeight) / (1920 * 1080)), q = (lite() ? .5 : 1) * budget;
+    return [Math.round(Math.max(6, 16 * Math.sqrt(area)) * q), Math.round(Math.max(8, 22 * Math.sqrt(area)) * q)];
+  }
+  function populate() { const [np, nm] = counts(); parts = [...Array.from({ length: np }, () => petal(true)), ...Array.from({ length: nm }, () => mote(true))]; }
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(.1, (now - last) / 1000); if (dt < .03) return;    // ~30 fps is plenty for slow drift
+    last = now;
+    if (dt > .06) { if (++slow > 40 && budget > .5) { budget = .5; slow = 0; populate(); } } else slow = Math.max(0, slow - 1);
+    cx.clearRect(0, 0, W, H); const t = now / 1000;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
       if (p.k === 'p') {
-        p.x += p.vx + Math.sin(t * .8 + p.ph) * .5; p.y += p.vy; p.rot += p.vr;
-        cx.save(); cx.translate(p.x, p.y); cx.rotate(p.rot); cx.scale(1, .45 + .55 * Math.abs(Math.sin(t * 1.2 + p.ph)));
-        cx.globalAlpha = p.a; cx.fillStyle = p.c; cx.beginPath(); cx.moveTo(0, -p.s); cx.bezierCurveTo(p.s * .9, -p.s * .5, p.s * .7, p.s * .8, 0, p.s); cx.bezierCurveTo(-p.s * .7, p.s * .8, -p.s * .9, -p.s * .5, 0, -p.s); cx.fill(); cx.restore();
-        if (p.y > H + 20 || p.x < -30) parts[i] = petal(false);
+        p.x += (p.vx + Math.sin(t * .7 + p.ph) * p.sw * p.z) * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+        const flip = .3 + .7 * Math.abs(Math.sin(t * .9 + p.ph));          // the petal turning over as it falls
+        cx.setTransform(Math.cos(p.rot), Math.sin(p.rot), -Math.sin(p.rot) * flip, Math.cos(p.rot) * flip, p.x, p.y);
+        cx.globalAlpha = p.a; cx.fillStyle = `rgb(${p.c[0]},${p.c[1]},${p.c[2]})`;
+        cx.beginPath(); cx.moveTo(0, -p.s); cx.bezierCurveTo(p.s * .95, -p.s * .45, p.s * .6, p.s * .85, 0, p.s); cx.bezierCurveTo(-p.s * .6, p.s * .85, -p.s * .95, -p.s * .45, 0, -p.s); cx.fill();
+        cx.globalAlpha = p.a * .35; cx.fillStyle = '#fff3e6'; cx.beginPath(); cx.ellipse(-p.s * .15, -p.s * .25, p.s * .18, p.s * .45, .2, 0, 7); cx.fill();
+        if (p.y > H + 30 || p.x < -40) parts[i] = petal(false);
       } else {
-        p.x += p.vx + Math.sin(t * .5 + p.ph) * .2; p.y += p.vy;
-        cx.globalAlpha = p.a * (.5 + .5 * Math.sin(t * 1.3 + p.ph)); cx.fillStyle = '#f3d58a'; cx.beginPath(); cx.arc(p.x, p.y, p.s, 0, 7); cx.fill();
+        p.x += (p.vx + Math.sin(t * .4 + p.ph) * 3) * dt; p.y += p.vy * dt;
+        cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = p.a * (.45 + .55 * Math.sin(t * .9 + p.ph)) ; cx.fillStyle = '#e9cf8c';
+        cx.beginPath(); cx.arc(p.x, p.y, p.s, 0, 7); cx.fill();
         if (p.y < -10) parts[i] = mote(false);
       }
     }
-    cx.globalAlpha = 1;
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = 1;
   }
-  function overlay(on) {
-    cancelAnimationFrame(raf); if (!cv) return; cx.clearRect(0, 0, W, H);
-    document.body.classList.toggle('still', !on);
-    if (!on || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    parts = [...Array.from({ length: 26 }, () => petal(true)), ...Array.from({ length: 40 }, () => mote(true))];
-    frame();
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function run() { cancelAnimationFrame(raf); raf = 0; if (!cv) return; cx.clearRect(0, 0, W, H); if (on && !document.hidden && !reduced()) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+  function overlay(v) { on = !!v; document.body.classList.toggle('still', !on); if (on) populate(); run(); }
+  function init(canvas) {
+    cv = canvas; cx = cv.getContext('2d'); resize();
+    let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { resize(); if (on) populate(); }, 150); });
+    document.addEventListener('visibilitychange', run);          // nothing is drawn while the tab is hidden
   }
-  function init(canvas) { cv = canvas; cx = cv.getContext('2d'); resize(); addEventListener('resize', resize); }
 
-  /* ---------- deep temple bell (bonshō), with a distant-hall reverb ---------- */
-  let verb = null;
-  function reverb(c) {
-    if (verb && verb.context === c) return verb;
-    const len = c.sampleRate * 6, buf = c.createBuffer(2, len, c.sampleRate);
-    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2); }
-    verb = c.createConvolver(); verb.buffer = buf; verb.connect(c.destination); return verb;
+  /* ---------- deep temple bell (bonshō) heard across a mountain sanctuary ----------
+     A struck bronze voice: a low hum, a deep fundamental and inharmonic metallic partials. Close
+     pairs of partials beat slowly against each other (the bell's characteristic swell), the pitch
+     settles a fraction after the strike, and a long, dark hall reverb carries it away. */
+  let bus = null;
+  function busFor(c) {
+    if (bus && bus.c === c) return bus;
+    const lim = c.createDynamicsCompressor(); lim.threshold.value = -10; lim.knee.value = 8; lim.ratio.value = 6; lim.attack.value = .004; lim.release.value = .4; lim.connect(c.destination);
+    const len = Math.floor(c.sampleRate * 9), pre = Math.floor(c.sampleRate * .045), buf = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = pre; i < len; i++) { const t = (i - pre) / (len - pre); d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.6) * (t < .02 ? t / .02 : 1); } }
+    const verb = c.createConvolver(); verb.buffer = buf;
+    const dark = c.createBiquadFilter(); dark.type = 'lowpass'; dark.frequency.value = 2300; dark.Q.value = .3;
+    verb.connect(dark); dark.connect(lim);
+    return (bus = { c, lim, verb });
   }
+  // [ratio, amplitude, decay seconds]
+  const VOICE = [[.5, .42, 28], [1, 1, 24], [1.0075, .62, 22], [2.01, .5, 15], [2.024, .3, 13], [2.74, .32, 10], [3.93, .22, 7], [5.38, .13, 4.6], [6.83, .07, 3.2], [8.26, .035, 2.2]];
+  const BELL_NODES = VOICE.length + 1;
   function bell(c, when, vol) {
-    const t0 = c.currentTime + Math.max(0, when), f = 98, nodes = [];
-    const dry = c.createGain(), wet = c.createGain(); dry.gain.value = vol * 0.34; wet.gain.value = vol * 0.22;
-    dry.connect(c.destination); wet.connect(reverb(c));
-    const parts = [[1, 1, 16], [1.004, .55, 14], [2.03, .5, 11], [2.76, .38, 8], [3.93, .24, 6], [5.41, .12, 4], [6.82, .06, 3]];
-    parts.forEach(([m, a, dec]) => {
-      const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f * m;
-      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(a, t0 + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dec);
-      o.connect(g); g.connect(dry); g.connect(wet); o.start(t0); o.stop(t0 + dec + 0.2); nodes.push(o);
+    const t0 = c.currentTime + Math.max(0, when), f = 86, nodes = [], b = busFor(c);
+    duck(c, t0);
+    const dry = c.createGain(), wet = c.createGain(); dry.gain.value = vol * .2; wet.gain.value = vol * .3;
+    dry.connect(b.lim); wet.connect(b.verb);
+    VOICE.forEach(([m, a, dec]) => {
+      const o = c.createOscillator(), gn = c.createGain(), hz = f * m;
+      o.type = 'sine'; o.frequency.setValueAtTime(hz * 1.004, t0); o.frequency.exponentialRampToValueAtTime(hz, t0 + .9);
+      const atk = m < 1.5 ? .035 : .006;                                  // highs speak instantly, the body blooms
+      gn.gain.setValueAtTime(.0001, t0); gn.gain.exponentialRampToValueAtTime(a, t0 + atk); gn.gain.exponentialRampToValueAtTime(.0001, t0 + dec);
+      o.connect(gn); gn.connect(dry); gn.connect(wet); o.start(t0); o.stop(t0 + dec + .1); nodes.push(o);
     });
-    // the soft wooden strike (shumoku against bronze)
-    const nb = c.createBuffer(1, c.sampleRate * 0.4, c.sampleRate), d = nb.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (c.sampleRate * 0.05));
+    // the wooden beam (shumoku) meeting bronze: a soft, low thud with a breath of noise
+    const o = c.createOscillator(), og = c.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(68, t0); o.frequency.exponentialRampToValueAtTime(44, t0 + .3);
+    og.gain.setValueAtTime(.0001, t0); og.gain.exponentialRampToValueAtTime(.55, t0 + .005); og.gain.exponentialRampToValueAtTime(.0001, t0 + .4);
+    o.connect(og); og.connect(dry); og.connect(wet); o.start(t0); o.stop(t0 + .5); nodes.push(o);
+    const nb = c.createBuffer(1, Math.floor(c.sampleRate * .3), c.sampleRate), d = nb.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (c.sampleRate * .035));
     const n = c.createBufferSource(), lp = c.createBiquadFilter(), ng = c.createGain();
-    n.buffer = nb; lp.type = 'lowpass'; lp.frequency.value = 520; ng.gain.value = 0.35;
+    n.buffer = nb; lp.type = 'lowpass'; lp.frequency.value = 650; ng.gain.value = .3;
     n.connect(lp); lp.connect(ng); ng.connect(dry); ng.connect(wet); n.start(t0); nodes.push(n);
     return nodes;
   }
-  return { svg, init, overlay, bell };
+
+  /* ---------- garden sounds: wind in the canopy, a hidden stream, a low drone, distant bowls and chimes ----------
+     Everything is synthesised here (no audio files): two looping noise beds made once, three soft
+     oscillators, and an occasional singing bowl or wind chime on a pentatonic scale, far off in the
+     same hall reverb as the bell. The garden falls quiet for a moment whenever the bell strikes. */
+  let amb = null;
+  const PENTA = [293.66, 349.23, 392, 440, 523.25, 587.33];   // D minor pentatonic
+  function pinkBuf(c, secs) {
+    const sr = c.sampleRate, n = Math.floor(sr * secs), fade = Math.floor(sr * .6), buf = c.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch); let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; b0 = .99886 * b0 + w * .0555179; b1 = .99332 * b1 + w * .0750759; b2 = .969 * b2 + w * .153852; b3 = .8665 * b3 + w * .3104856; b4 = .55 * b4 + w * .5329522; b5 = -.7616 * b5 - w * .016898; d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362) * .11; b6 = w * .115926; }
+      for (let i = 0; i < fade; i++) { const k = i / fade; d[i] = d[i] * k + d[n - fade + i] * (1 - k); }   // seamless loop
+    }
+    return { buf, end: (n - fade) / sr };
+  }
+  function brookBuf(c, secs) {   // a stream: a bed of hiss and thousands of tiny rising bubbles
+    const sr = c.sampleRate, n = Math.floor(sr * secs), buf = c.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * .012;
+      for (let b = 0; b < secs * 38; b++) {
+        const start = Math.floor(Math.random() * n), f0 = 450 + Math.pow(Math.random(), 2) * 2000, dur = .006 + Math.random() * .026, amp = .015 + Math.random() * .045, len = Math.floor(dur * 5 * sr);
+        let ph = 0;
+        for (let k = 0; k < len; k++) { const t = k / sr; ph += 2 * Math.PI * f0 * (1 + t / dur * .9) / sr; d[(start + k) % n] += Math.sin(ph) * Math.exp(-t / dur) * amp; }
+      }
+    }
+    return { buf, end: secs };
+  }
+  function loop(c, b, dest) { const s = c.createBufferSource(); s.buffer = b.buf; s.loop = true; s.loopEnd = b.end; s.connect(dest); s.start(c.currentTime, Math.random() * b.end * .9); return s; }
+  function lfo(c, hz, depth, param) { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = hz; g.gain.value = depth; o.connect(g); g.connect(param); o.start(); return o; }
+  function build(c) {
+    const b = busFor(c), A = { c, src: [], vol: .5, timer: 0, kill: 0 };
+    A.master = c.createGain(); A.master.gain.value = 0; A.master.connect(b.lim);
+    const send = c.createGain(); send.gain.value = .22; A.master.connect(send); send.connect(b.verb);
+    // wind moving through high leaves: pink noise through a slowly wandering band
+    const wind = c.createBiquadFilter(); wind.type = 'bandpass'; wind.Q.value = .7; wind.frequency.value = 520;
+    const wg = c.createGain(); wg.gain.value = .55; wind.connect(wg); wg.connect(A.master);
+    A.src.push(loop(c, pinkBuf(c, 14), wind), lfo(c, .031, 260, wind.frequency), lfo(c, .067, .3, wg.gain));
+    // the stream, off to one side
+    const br = c.createBiquadFilter(); br.type = 'lowpass'; br.frequency.value = 3200; const bp = c.createStereoPanner ? c.createStereoPanner() : c.createGain(); if (bp.pan) bp.pan.value = .35;
+    const bg = c.createGain(); bg.gain.value = .5; br.connect(bg); bg.connect(bp); bp.connect(A.master);
+    A.src.push(loop(c, brookBuf(c, 12), br), lfo(c, .043, .12, bg.gain));
+    // a low drone, more felt than heard
+    const dl = c.createBiquadFilter(); dl.type = 'lowpass'; dl.frequency.value = 480; const dg = c.createGain(); dg.gain.value = .045; dl.connect(dg); dg.connect(A.master);
+    for (const [hz, det] of [[110, 0], [110.35, 0], [164.81, 0], [220.4, 0]]) { const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = hz + det; o.connect(dl); o.start(); A.src.push(o); }
+    A.src.push(lfo(c, .09, .018, dg.gain));
+    A.chimes = c.createGain(); A.chimes.gain.value = .5; A.chimes.connect(A.master);
+    return A;
+  }
+  function bowl(A) {   // a singing bowl struck somewhere in the garden
+    const c = A.c, t0 = c.currentTime + .05, f = PENTA[Math.floor(Math.random() * PENTA.length)] / (Math.random() < .5 ? 2 : 1), pan = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
+    if (pan.pan) pan.pan.value = Math.random() * 1.2 - .6; pan.connect(A.chimes);
+    for (const [m, a, dec] of [[1, .32, 11], [1.004, .2, 10], [2.76, .12, 6], [5.4, .05, 3], [8.93, .02, 1.6]]) {
+      const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f * m;
+      g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(a, t0 + .02); g.gain.exponentialRampToValueAtTime(.0001, t0 + dec);
+      o.connect(g); g.connect(pan); o.start(t0); o.stop(t0 + dec + .1);
+    }
+  }
+  function chime(A) {   // a few notes of a wind chime, as a breeze passes
+    const c = A.c, n = 2 + Math.floor(Math.random() * 4); let t = c.currentTime + .05;
+    for (let i = 0; i < n; i++) {
+      const f = PENTA[Math.floor(Math.random() * PENTA.length)] * 2, o = c.createOscillator(), o2 = c.createOscillator(), g = c.createGain();
+      o.frequency.value = f; o2.frequency.value = f * 2.76;
+      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.07, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + 3.2);
+      const g2 = c.createGain(); g2.gain.value = .25; o.connect(g); o2.connect(g2); g2.connect(g); g.connect(A.chimes);
+      o.start(t); o2.start(t); o.stop(t + 3.3); o2.stop(t + 3.3); t += .18 + Math.random() * .5;
+    }
+  }
+  function nextChime(first) {
+    clearTimeout(amb.timer);
+    amb.timer = setTimeout(() => { if (!amb || !amb.on) return; (Math.random() < .5 ? bowl : chime)(amb); nextChime(); }, first ? 6000 + Math.random() * 8000 : 16000 + Math.random() * 32000);
+  }
+  function ambient(c, on, vol) {
+    if (vol != null && amb) amb.vol = vol;
+    if (on) {
+      if (!amb || amb.c !== c) { amb = build(c); amb.vol = vol ?? .5; }
+      clearTimeout(amb.kill); const t = c.currentTime;
+      if (!amb.on) { amb.on = true; amb.master.gain.cancelScheduledValues(t); amb.master.gain.setValueAtTime(amb.master.gain.value, t); amb.master.gain.setTargetAtTime(amb.vol, t, 1.4); nextChime(true); }
+    } else if (amb && amb.on) {
+      amb.on = false; clearTimeout(amb.timer); const t = c.currentTime, A = amb;
+      A.master.gain.cancelScheduledValues(t); A.master.gain.setValueAtTime(A.master.gain.value, t); A.master.gain.setTargetAtTime(0, t, .45);
+      A.kill = setTimeout(() => { A.src.forEach((s) => { try { s.stop(); } catch {} }); try { A.master.disconnect(); } catch {} if (amb === A) amb = null; }, 3500);   // stop everything once silent
+    }
+  }
+  function ambVolume(v) { if (!amb) return; amb.vol = v; if (amb.on) { const t = amb.c.currentTime; amb.master.gain.cancelScheduledValues(t); amb.master.gain.setTargetAtTime(v, t, .15); } }
+  function duck(c, t0) {   // the garden holds its breath for the bell
+    if (!amb || !amb.on || amb.c !== c) return; const g = amb.master.gain;
+    g.cancelScheduledValues(t0); g.setTargetAtTime(amb.vol * .3, t0, .12); g.setTargetAtTime(amb.vol, t0 + 7, 2.5);
+  }
+  return { svg, place, init, overlay, bell, BELL_NODES, ambient, ambVolume, isAmbient: () => !!(amb && amb.on) };
 })();

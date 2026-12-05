@@ -22,7 +22,7 @@ const ls = { get: (k, f) => { try { const v = JSON.parse(localStorage.getItem(k)
 
 
 /* ---------------- settings ---------------- */
-const cfg = Object.assign({ focus: 50, brk: 10, auto: false, vol: 0.85, notify: false, wake: true, fx: true, dim: 0.3, bgMode: 'garden', rotate: 'session', drift: true, zoom: 1.16, posX: 50, posY: 50 }, ls.get('fg.cfg', {}));
+const cfg = Object.assign({ focus: 50, brk: 10, auto: false, vol: 0.85, amb: false, ambVol: 0.5, notify: false, wake: true, fx: true, dim: 0.3, bgMode: 'garden', rotate: 'session', drift: true, zoom: 1.16, posX: 50, posY: 50 }, ls.get('fg.cfg', {}));
 const saveCfg = () => ls.set('fg.cfg', cfg);
 const phaseMs = (m) => (m === 'focus' ? cfg.focus : cfg.brk) * 60000;
 
@@ -45,11 +45,53 @@ async function flush() {
 }
 setInterval(flush, 10000);
 
-/* ---------------- bell: one strike, scheduled exactly at focus end ---------------- */
+/* ---------------- bell: one strike, exactly at focus end ----------------
+   Browsers only let a page make sound after the person has interacted with it, and may suspend
+   audio at any time (sleep, device changes). So: resume on every interaction and on return to the
+   tab, show a quiet prompt while sound is unavailable, never ring twice for the same ending (even
+   with two tabs open), and say so if the bell had to stay silent. */
 let ac = null, bellNodes = [], bellFor = 0;
-function audio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} return ac; }
-function strike(when) { const c = audio(); if (!c) return []; try { return Garden.bell(c, when, cfg.vol); } catch (e) { console.warn(e); return []; } }
-function scheduleBell() { cancelBell(); if (!st.running || st.mode !== 'focus') return; const wait = (st.endsAt - Date.now()) / 1000; if (wait < 0) return; bellNodes = strike(wait); bellFor = bellNodes.length ? st.endsAt : 0; }
+const TAB = Math.random().toString(36).slice(2);
+function audio() {
+  try {
+    if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); ac.onstatechange = () => { syncSound(); applyAmb(); }; }
+    if (ac.state !== 'running') ac.resume().then(() => { syncSound(); applyAmb(); }, () => {});
+  } catch {}
+  return ac;
+}
+const soundOk = () => !!ac && ac.state === 'running';
+function syncSound() { document.body.classList.toggle('needs-sound', ((st.running && st.mode === 'focus') || cfg.amb) && !soundOk()); }
+
+/* ---------------- garden sounds (ambience) ---------------- */
+function applyAmb() { if (ac && (soundOk() || !cfg.amb)) Garden.ambient(ac, cfg.amb && soundOk(), cfg.ambVol); }
+function paintSoundBtn() {
+  const b = $('#b-sound'); b.setAttribute('aria-pressed', String(cfg.amb)); b.classList.toggle('on', cfg.amb);
+  b.title = (cfg.amb ? 'Mute the garden' : 'Let the garden sound') + ' (M)'; b.setAttribute('aria-label', cfg.amb ? 'Mute garden sounds' : 'Play garden sounds');
+}
+function toggleAmb() { cfg.amb = !cfg.amb; saveCfg(); audio(); applyAmb(); paintSoundBtn(); syncSound(); toast(cfg.amb ? 'The garden awakens' : 'Silence'); }
+function claim(end) {   // one bell per ending, across tabs
+  try { const c = JSON.parse(localStorage.getItem('fg.bell') || 'null'); if (c && c.end === end && c.tab !== TAB) return false; localStorage.setItem('fg.bell', JSON.stringify({ end, tab: TAB })); } catch {}
+  return true;
+}
+function strike(when) { if (!soundOk()) return []; try { return Garden.bell(ac, when, cfg.vol); } catch (e) { console.warn(e); return []; } }
+function lateBell(end) {   // the bell was not armed in time (tab asleep, audio suspended): ring now if we still can
+  bellFor = end; if (!claim(end)) return;
+  if (soundOk()) { strike(0); return; }
+  const c = audio(); if (!c) return;
+  c.resume().then(() => { if (soundOk() && Date.now() - end < 60000) strike(0); }, () => {});
+  setTimeout(() => { if (!soundOk()) toast('The browser kept the bell silent — click the page once so it can ring'); }, 1500);
+}
+/* Arm the bell only in the last moment before it is due. Booking it 50 minutes ahead on the audio
+   clock made it drift or wait whenever Windows/Chrome paused audio — so we keep our own clock (a
+   background worker that is never throttled) and hand the sound to the audio clock ~1.5 s before. */
+const ARM_MS = 1500;
+function scheduleBell() {
+  if (!st.running || st.mode !== 'focus' || bellFor === st.endsAt) return;
+  const left = st.endsAt - Date.now(); if (left > ARM_MS || left < 0) return;
+  if (!soundOk()) { audio(); return; }                             // can't play yet — the end-of-phase fallback will try
+  if (!claim(st.endsAt)) { bellFor = st.endsAt; return; }          // another tab is ringing this one
+  bellNodes = strike(left / 1000); bellFor = bellNodes.length ? st.endsAt : 0;
+}
 function cancelBell() { bellNodes.forEach((o) => { try { o.stop(); } catch {} }); bellNodes = []; bellFor = 0; }
 
 /* ---------------- engine ---------------- */
@@ -73,8 +115,8 @@ function step() {
     const end = st.endsAt;
     if (st.mode === 'focus') {
       credit(st.creditedUntil, end);
-      if (bellFor !== end && n - end < 60000) strike(0);
-      bellFor = 0; bellNodes = [];
+      if (bellFor !== end && n - end < 60000) lateBell(end);   // fallback: ring now if it was not armed
+      bellNodes = [];
       if (cfg.notify && document.hidden && 'Notification' in window && Notification.permission === 'granted') { try { navigator.serviceWorker?.ready.then((r) => r.showNotification('Rest', { body: 'Focus session complete — break time.', tag: 'ft', icon: 'icons/icon-192.png' })); } catch {} }
       toBreak(end, true);
     } else toFocus(end);
@@ -83,19 +125,31 @@ function step() {
   if (st.running && st.mode === 'focus' && n > st.creditedUntil) { credit(st.creditedUntil, n); st.creditedUntil = n; }
 }
 
+/* ---------------- clock: a worker ticks 4×/s even in a background tab; rAF draws smoothly ---------------- */
+function startClock() {
+  try {
+    const src = 'let id;onmessage=(e)=>{clearInterval(id);id=setInterval(()=>postMessage(0),' + 250 + ')}';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = tick; w.postMessage('go');
+  } catch { setInterval(tick, 250); }
+  let lastPaint = 0;   // the ring moves well under a pixel a second, so ~10 redraws a second look perfectly smooth
+  const loop = (now) => { requestAnimationFrame(loop); if (!document.hidden && now - lastPaint >= 100) { lastPaint = now; paintDial(); } };
+  requestAnimationFrame(loop);
+}
+
 /* ---------------- painting ---------------- */
 const C = 2 * Math.PI * 156;
 let lastKey = '', sideDirty = true, lastSideMin = -1;
 const left = () => (st.running ? Math.max(0, st.endsAt - Date.now()) : st.remaining);
 function paintDial() {
   const l = left(), p = st.total ? 1 - l / st.total : 0, a = p * 2 * Math.PI;
-  $('#time').textContent = clock(l);
+  const txt = clock(l); if (txt !== paintDial.t) { paintDial.t = txt; $('#time').textContent = txt; document.title = txt + ' · ' + (st.mode === 'focus' ? 'Stillness' : 'Rest'); }
   $('#prog').style.strokeDashoffset = (C * (1 - p)).toFixed(2);
   $('#head').setAttribute('transform', `translate(${(156 * Math.sin(a)).toFixed(2)} ${(-156 * Math.cos(a)).toFixed(2)})`);
-  document.title = clock(l) + ' · ' + (st.mode === 'focus' ? 'Stillness' : 'Rest');
 }
 function tick() {
-  step(); paintDial();
+  step(); scheduleBell(); syncSound();
+  if (document.hidden) paintDial();
   const key = st.mode + st.running; if (key !== lastKey) { const prev = lastKey; lastKey = key; paint(); phaseChanged(prev, key); }
   const m = Math.floor(Date.now() / 60000); if (sideDirty || (st.running && st.mode === 'focus' && m !== lastSideMin)) { lastSideMin = m; renderLog(); }
   rotateTimer();
@@ -108,9 +162,10 @@ function paint() {
   $('#l-main').textContent = st.running ? 'Pause' : (st.remaining < st.total ? 'Resume' : 'Begin');
   $('#i-main').innerHTML = st.running ? '<path d="M8 5h3v14H8zM13 5h3v14h-3z"/>' : '<path d="M8 5v14l11-7z"/>';
   const end = st.running ? new Date(st.endsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-  $('#sub').textContent = st.running ? (foc ? 'the bell sounds at ' : 'return at ') + end : (foc ? cfg.focus + ' minutes of focus' : cfg.brk + ' minutes of rest');
+  const mins = Math.round(st.total / 60000);
+  $('#sub').textContent = st.running ? (foc ? 'the bell sounds at ' : 'return at ') + end : (foc ? mins + ' minutes of focus' : mins + ' minutes of rest');
   $('#hint').textContent = !foc ? (st.running ? 'Leave the desk. Breathe. Drink water.' : 'Rest awaits.') : st.running ? '' : 'Enter the garden when you are ready.';
-  paintDial(); sideDirty = true;
+  paintDial.t = ''; paintDial(); sideDirty = true;
 }
 
 /* ---------------- log ---------------- */
@@ -136,7 +191,7 @@ function renderLog() {
     cells += `<button class="day l${level(ms)}${k === tk ? ' today' : ''}${k === sel ? ' sel' : ''}" data-a="pick" data-v="${k}" ${fut ? 'disabled' : ''} title="${esc(parseKey(k).toDateString())} · ${hm(ms)}"><span class="n">${d}</span>${ms >= 360000 ? `<span class="h">${hrs(ms)}</span>` : ''}</button>`;
   }
   const r = days.get(sel) || { ms: 0, sessions: 0 };
-  $('#log').innerHTML = `<div class="glass">
+  const html = `<div class="glass">
     <h2>Record of hours</h2>
     <div class="tday"><b>${hm(s.today)}</b><span>today</span></div>
     <div class="trio"><div><b>${s.sessions}</b><span>sessions</span></div><div><b>${hm(s.week)}</b><span>this week</span></div><div><b>${s.streak}</b><span>day streak</span></div></div>
@@ -149,6 +204,7 @@ function renderLog() {
       <div class="adj"><span>Correct</span><button data-a="adj" data-v="-15">−15</button><button data-a="adj" data-v="-5">−5</button><button data-a="adj" data-v="5">+5</button><button data-a="adj" data-v="15">+15</button><button data-a="adj" data-v="50">+50</button><span>min</span></div></div>
     <div class="foot"><span>Month<b>${hm(s.month)}</b></span><span>Daily avg<b>${hm(s.avg)}</b></span><span>Best day<b>${s.best ? hm(s.best.ms) : '—'}</b></span></div>
   </div>`;
+  if (html !== renderLog.last) { renderLog.last = html; $('#log').innerHTML = html; }
 }
 
 /* ---------------- your images: gallery, slideshow, drift, crop ---------------- */
@@ -185,12 +241,34 @@ function rotateTimer() {
   const mins = { m5: 5, m15: 15, m30: 30 }[cfg.rotate];
   if (mins && Date.now() - lastSwap > mins * 60000) show(cur + 1);
 }
+/* New images are fitted within 2560 px and re-encoded (WebP, else JPEG) when that makes them smaller,
+   decoded off the main thread where the browser allows. Images already in the gallery are untouched. */
+const MAX_PX = 2560;
+async function prepare(f) {
+  try {
+    const bmp = await createImageBitmap(f), k = Math.min(1, MAX_PX / Math.max(bmp.width, bmp.height));
+    if (k === 1 && f.size <= 1.5e6) { bmp.close?.(); return f; }
+    const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+    let blob;
+    if ('OffscreenCanvas' in window) {
+      const oc = new OffscreenCanvas(w, h), x = oc.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h);
+      blob = await oc.convertToBlob({ type: 'image/webp', quality: .86 });
+      if (blob.type !== 'image/webp') blob = await oc.convertToBlob({ type: 'image/jpeg', quality: .88 });
+    } else {
+      const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h);
+      blob = await new Promise((r) => c.toBlob(r, 'image/webp', .86));
+      if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', .88));
+    }
+    bmp.close?.();
+    return blob && (blob.size < f.size || k < 1) ? blob : f;
+  } catch { return f; }   // anything the browser can't decode is stored as it came
+}
 async function addImages(files) {
-  let n = 0;
+  let n = 0; if (files.length) toast('Preparing ' + files.length + ' image' + (files.length === 1 ? '' : 's') + '…');
   for (const f of files) {
     if (!f.type.startsWith('image/')) continue;
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    try { await DB.setMeta('img:' + id, f); imgs.push({ id, name: f.name }); n++; } catch { toast('Could not store ' + f.name + ' (storage full?)'); }
+    try { await DB.setMeta('img:' + id, await prepare(f)); imgs.push({ id, name: f.name }); n++; } catch { toast('Could not store ' + f.name + ' (storage full?)'); }
   }
   await DB.setMeta('imgs', imgs); cfg.bgMode = 'images'; saveCfg();
   toast(n + ' image' + (n === 1 ? '' : 's') + ' added'); await applyBackground(); openSettings();
@@ -208,7 +286,7 @@ function ask(title, html, buttons) {
     const m = $('#modal'), p = $('.panel', m); m.dataset.kind = 'ask'; p.classList.add('small');
     p.innerHTML = `<h3 id="m-title">${esc(title)}</h3><div class="mb">${html}</div><div class="acts">${buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div>`;
     m.hidden = false; $('button', p).focus();
-    const done = (v) => { m.hidden = true; p.onclick = m.onclick = null; res(v); };
+    const done = (v) => { if (m.contains(document.activeElement)) document.activeElement.blur(); m.hidden = true; p.onclick = m.onclick = null; res(v); };
     p.onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) done(buttons[+b.dataset.i].value); };
     m.onclick = (e) => { if (e.target === m) done(null); };
   });
@@ -226,10 +304,12 @@ async function openSettings() {
       <h4>Timer</h4>
       <label class="row"><span>Focus</span><span><input type="number" min="1" max="180" data-c="focus" value="${cfg.focus}"> min</span></label>
       <label class="row"><span>Rest</span><span><input type="number" min="1" max="60" data-c="brk" value="${cfg.brk}"> min</span></label>
+      ${st.running || st.remaining < st.total ? '<p class="note">The session in progress keeps its length — new lengths apply from the next one.</p>' : ''}
       ${sw('auto', 'Begin the next focus automatically', 'Off: after rest the timer waits for you')}
       ${sw('notify', 'Notification when the bell sounds', 'Only if this tab is in the background')}
       ${sw('wake', 'Keep the screen awake while running')}
       ${rng('vol', 'Bell volume', 0, 1, .05)}
+      ${rng('ambVol', 'Garden sounds volume', 0, 1, .05)}
       <button class="btn full" data-a="test">Strike the bell</button>
       <h4 style="margin-top:20px">Record</h4>
       <div class="g2"><button class="btn" data-a="export">Export backup</button><button class="btn" data-a="import">Import backup</button></div>
@@ -237,9 +317,9 @@ async function openSettings() {
     </div>
     <div>
       <h4>Background</h4>
-      <div class="g2"><button class="btn ${cfg.bgMode === 'garden' ? 'pri' : ''}" data-a="mode" data-v="garden">Garden</button><button class="btn ${cfg.bgMode === 'images' ? 'pri' : ''}" data-a="mode" data-v="images" ${imgs.length ? '' : 'disabled'}>My images</button></div>
+      <div class="g2"><button class="btn ${cfg.bgMode === 'garden' ? 'pri' : ''}" data-a="mode" data-v="garden">Sanctuary</button><button class="btn ${cfg.bgMode === 'images' ? 'pri' : ''}" data-a="mode" data-v="images" ${imgs.length ? '' : 'disabled'}>My images</button></div>
       <div class="thumbs">${thumbs}<button class="thumb add" data-a="addimg">+ Add</button></div>
-      <p class="note">Images are saved in this browser only — never uploaded. Click one to show it.</p>
+      <p class="note">Images are saved in this browser only — never uploaded. Large ones are resized to 2560 px. Click one to show it.</p>
       <label class="row"><span>Change image</span><select data-c="rotate">${opt('session', 'Each new session')}${opt('phase', 'Image 1 focus · image 2 rest')}${opt('m5', 'Every 5 minutes')}${opt('m15', 'Every 15 minutes')}${opt('m30', 'Every 30 minutes')}${opt('off', 'Never')}</select></label>
       ${rng('zoom', 'Zoom (crop edges / watermarks)', 1, 1.6, .01)}
       ${rng('posX', 'Position ←→', 0, 100, 1)}
@@ -249,10 +329,10 @@ async function openSettings() {
       ${sw('fx', 'Petals, mist and light', 'Living layers over any background')}
     </div>
   </div>
-  <p class="keys">Space begin/pause · R reset · S skip · F focus mode · Esc close</p>`;
+  <p class="keys">Space begin/pause · R reset · S skip · F focus mode · M garden sounds · Esc close</p>`;
   m.hidden = false; m.onclick = (e) => { if (e.target === m) closeModal(); };
 }
-function closeModal() { $('#modal').hidden = true; $('#modal').onclick = null; }
+function closeModal() { if ($('#modal').contains(document.activeElement)) document.activeElement.blur(); $('#modal').hidden = true; $('#modal').onclick = null; }   // blur, so shortcuts work again at once
 
 /* ---------------- import / export ---------------- */
 function exportJSON() {
@@ -277,7 +357,11 @@ const A = {
   pick: (el) => { sel = el.dataset.v; renderLog(); },
   mon: (el) => { const n = new Date(calY, calM + +el.dataset.v, 1); calY = n.getFullYear(); calM = n.getMonth(); renderLog(); },
   adj: (el) => { const r = rec(sel); r.ms = Math.max(0, r.ms + +el.dataset.v * 60000); dirty.add(sel); flush(); renderLog(); },
-  test: () => { audio(); strike(0); },
+  test: async () => {
+    const c = audio(); if (c && c.state !== 'running') { try { await c.resume(); } catch {} }
+    if (!soundOk()) return toast('The browser is blocking sound on this page');
+    strike(0);
+  },
   close: () => closeModal(),
   mode: async (el) => { cfg.bgMode = el.dataset.v; saveCfg(); await applyBackground(); openSettings(); },
   addimg: () => $('#imgfile').click(),
@@ -297,13 +381,14 @@ $('#b-reset').onclick = reset; $('#b-skip').onclick = skip;
 $('#b-settings').onclick = openSettings;
 const focusMode = () => document.body.classList.toggle('zen');
 $('#b-focus').onclick = focusMode;
+$('#b-sound').onclick = toggleAmb;
 document.addEventListener('click', (e) => { if (e.target.closest('[data-a="rmimg"]')) { e.stopPropagation(); A.rmimg(e.target.closest('[data-a="rmimg"]')); return; } const el = e.target.closest('[data-a]'); if (el && A[el.dataset.a] && !el.disabled) A[el.dataset.a](el); });
-document.addEventListener('input', (e) => { const k = e.target.dataset.c; if (['zoom', 'posX', 'posY', 'dim'].includes(k)) { cfg[k] = +e.target.value; applyFrame(); } });
+document.addEventListener('input', (e) => { const k = e.target.dataset.c; if (['zoom', 'posX', 'posY', 'dim'].includes(k)) { cfg[k] = +e.target.value; applyFrame(); } if (k === 'ambVol') { cfg.ambVol = +e.target.value; Garden.ambVolume(cfg.ambVol); } });
 document.addEventListener('change', (e) => {
   const el = e.target, k = el.dataset.c; if (!k) return;
   if (el.type === 'checkbox') cfg[k] = el.checked;
   else if (el.tagName === 'SELECT') cfg[k] = el.value;
-  else if (['vol', 'dim', 'zoom', 'posX', 'posY'].includes(k)) cfg[k] = +el.value;
+  else if (['vol', 'ambVol', 'dim', 'zoom', 'posX', 'posY'].includes(k)) cfg[k] = +el.value;
   else { const v = Math.min(+el.max, Math.max(1, Math.round(+el.value) || 1)); cfg[k] = v; el.value = v; }
   if (k === 'notify' && el.checked && 'Notification' in window) Notification.requestPermission().then((p) => { if (p !== 'granted') { cfg.notify = false; el.checked = false; saveCfg(); toast('Notifications blocked'); } });
   if (k === 'fx') Garden.overlay(cfg.fx);
@@ -321,16 +406,21 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'r' || e.key === 'R') reset();
   else if (e.key === 's' || e.key === 'S') skip();
   else if (e.key === 'f' || e.key === 'F') focusMode();
+  else if (e.key === 'm' || e.key === 'M') toggleAmb();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { step(); saveSt(); flush(); } else { tick(); wake(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { step(); saveSt(); flush(); } else { if (ac) audio(); tick(); wake(); } });
 addEventListener('pagehide', () => { step(); saveSt(); flush(); });
 
 /* static mandala: 108 beads, a ring of lotus petals, eight markers */
 (() => {
   let b = ''; for (let i = 0; i < 108; i++) { const a = (i / 108) * 2 * Math.PI, big = i % 27 === 0; b += `<circle cx="${(144 * Math.sin(a)).toFixed(2)}" cy="${(-144 * Math.cos(a)).toFixed(2)}" r="${big ? 2.6 : 1.05}" class="${big ? 'bead big' : 'bead'}"/>`; }
   $('#beads').innerHTML = b;
-  let pt = ''; for (let i = 0; i < 36; i++) pt += `<path d="M0 -163 Q6 -169 0 -177 Q-6 -169 0 -163Z" transform="rotate(${i * 10})"/>`;
+  let pt = ''; for (let i = 0; i < 36; i++) pt += `<g transform="rotate(${i * 10})"><path d="M0 -162 Q7 -169 0 -179 Q-7 -169 0 -162Z"/><path class="in" d="M0 -165 Q3.4 -169 0 -174 Q-3.4 -169 0 -165Z"/></g>`;
   $('#petals').innerHTML = pt;
+  let tk = ''; for (let i = 0; i < 60; i++) { const big = i % 5 === 0; tk += `<line y1="${big ? -145.5 : -147.5}" y2="-151" transform="rotate(${i * 6})" class="${big ? 'big' : ''}"/>`; }
+  $('#ticks').innerHTML = tk;
+  let star = ''; for (let i = 0; i < 16; i++) { const a = i / 16 * 2 * Math.PI, r = i % 2 ? 113 : 132; star += (i ? 'L' : 'M') + (r * Math.sin(a)).toFixed(2) + ' ' + (-r * Math.cos(a)).toFixed(2); }
+  $('#geo').innerHTML = `<path d="${star}Z"/>`;
   let mk = ''; for (let i = 0; i < 8; i++) mk += `<path d="M0 -133 L2.6 -129 L0 -125 L-2.6 -129Z" transform="rotate(${i * 45 + 22.5})"/>`;
   $('#marks').innerHTML = mk;
   $('#prog').style.strokeDasharray = C.toFixed(2);
@@ -338,13 +428,17 @@ addEventListener('pagehide', () => { step(); saveSt(); flush(); });
 
 /* ---------------- boot ---------------- */
 (async () => {
+  // lighter effects on modest hardware and touch devices
+  document.body.classList.toggle('lite', (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4 || matchMedia('(pointer: coarse)').matches);
   $('#scene').innerHTML = Garden.svg();
+  const placeScene = () => Garden.place($('#scene'), innerWidth / innerHeight < 1 ? .42 : .5);
+  placeScene(); addEventListener('resize', placeScene);
   Garden.init($('#fx')); Garden.overlay(cfg.fx);
   try { days = new Map((await DB.all()).map((r) => [r.date, r])); dbOk = true; }
   catch (e) { toast('Storage unavailable — the record will not be saved'); console.error(e); }
-  await loadImgs(); await applyBackground(); step(); saveSt(); paint(); renderLog();
-  if (st.running && st.mode === 'focus') document.addEventListener('pointerdown', () => { audio(); scheduleBell(); }, { once: true });
-  setInterval(tick, 250);
+  await loadImgs(); await applyBackground(); step(); saveSt(); paint(); renderLog(); paintSoundBtn(); syncSound();
+  ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { audio(); }, { passive: true }));
+  startClock();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(() => {});
 })();
 })();
