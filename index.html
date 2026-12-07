@@ -65,7 +65,7 @@
         <button class="ctl" id="b-skip" title="Skip (S)"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM17 5v14"/></svg><span>Skip</span></button>
       </div>
       <p class="hint" id="hint"></p>
-      <p class="sound-pill">Click anywhere to let the garden sound</p>
+      <p class="sound-pill">Click anywhere to let the sound play</p>
     </section>
     <aside class="log" id="log"></aside>
   </main>
@@ -74,6 +74,7 @@
 <div id="modal" class="overlay" hidden><div class="panel" role="dialog" aria-modal="true" aria-labelledby="m-title"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
+<input type="file" id="audfile" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden>
 <input type="file" id="imgfile" accept="image/*" multiple hidden>
 <script src="db.js"></script>
 <script src="garden.js"></script>

@@ -22,14 +22,20 @@ Click a thumbnail to show it right away. Hover over a thumbnail and click × to 
 
 Works on laptops and large monitors, and lays out in one column on tablets and phones.
 
-## Garden sounds
-The speaker button at the top right (or **M**) plays the garden itself: wind moving through the canopy, a hidden stream,
-a low drone, and now and then a distant singing bowl or a few notes of a wind chime. It quietens for a moment whenever the
-bell strikes. It's generated live in the browser, so there are no audio files and it works offline.
-Your on/off choice is remembered. Set the volume in Settings → **Garden sounds volume**.
+## Sound
+The speaker button at the top right (or **M**) plays or mutes your choice from Settings → **Sound**:
+* **Temple:** soft wind over the temple roofs, a low chanted hum that rises and falls like breath, and now and then a distant
+  singing bowl or a far-off temple bell. It's generated live in the browser, so there are no audio files and it works offline.
+* **My music:** **+ Add music** to pick audio files from your PC (mp3, m4a, ogg, wav, flac…). They're stored in this browser
+  only and never uploaded. They play as a looping playlist: click a name to play it, **Next track** (or **N**) to skip, Shuffle if
+  you like, and × to remove one. The app remembers where you were.
+* **Both:** your music with the temple sounds underneath.
+
+Temple sounds and music have separate volume sliders. Both dip for a few seconds whenever the focus bell strikes.
 
 ## Controls
-Space = begin/pause · R = reset · S = skip · F = focus mode · M = garden sounds · Esc = close
+Space = begin/pause · R = reset · S = skip · F = focus mode · M = sound on/off · N = next track · Esc = close
+Keyboard media keys (play/pause, next, previous) also work.
 
 ## Notes
 * **Timer:** runs on timestamps, so it stays accurate in a background tab, after a refresh, or if you close and reopen it.

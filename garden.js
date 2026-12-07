@@ -116,12 +116,13 @@ const Garden = (() => {
     return nodes;
   }
 
-  /* ---------- garden sounds: wind in the canopy, a hidden stream, a low drone, distant bowls and chimes ----------
-     Everything is synthesised here (no audio files): two looping noise beds made once, three soft
-     oscillators, and an occasional singing bowl or wind chime on a pentatonic scale, far off in the
-     same hall reverb as the bell. The garden falls quiet for a moment whenever the bell strikes. */
+  /* ---------- temple sounds: wind over the temple roofs, a low chanted hum, distant bowls and bells ----------
+     Everything is synthesised here (no audio files): one looping wind bed, a sustained "om"-like hum
+     (a low voice shaped through vowel formants that slowly swells like breath), and now and then a
+     singing bowl or a far-off temple bell in the same hall reverb as the focus bell. The temple falls
+     quiet for a moment whenever the focus bell strikes. */
   let amb = null;
-  const PENTA = [293.66, 349.23, 392, 440, 523.25, 587.33];   // D minor pentatonic
+  const PENTA = [146.83, 174.61, 196, 220, 261.63, 293.66];   // D minor pentatonic, low
   function pinkBuf(c, secs) {
     const sr = c.sampleRate, n = Math.floor(sr * secs), fade = Math.floor(sr * .6), buf = c.createBuffer(2, n, sr);
     for (let ch = 0; ch < 2; ch++) {
@@ -131,19 +132,6 @@ const Garden = (() => {
     }
     return { buf, end: (n - fade) / sr };
   }
-  function brookBuf(c, secs) {   // a stream: a bed of hiss and thousands of tiny rising bubbles
-    const sr = c.sampleRate, n = Math.floor(sr * secs), buf = c.createBuffer(2, n, sr);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = buf.getChannelData(ch);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * .012;
-      for (let b = 0; b < secs * 38; b++) {
-        const start = Math.floor(Math.random() * n), f0 = 450 + Math.pow(Math.random(), 2) * 2000, dur = .006 + Math.random() * .026, amp = .015 + Math.random() * .045, len = Math.floor(dur * 5 * sr);
-        let ph = 0;
-        for (let k = 0; k < len; k++) { const t = k / sr; ph += 2 * Math.PI * f0 * (1 + t / dur * .9) / sr; d[(start + k) % n] += Math.sin(ph) * Math.exp(-t / dur) * amp; }
-      }
-    }
-    return { buf, end: secs };
-  }
   function loop(c, b, dest) { const s = c.createBufferSource(); s.buffer = b.buf; s.loop = true; s.loopEnd = b.end; s.connect(dest); s.start(c.currentTime, Math.random() * b.end * .9); return s; }
   function lfo(c, hz, depth, param) { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = hz; g.gain.value = depth; o.connect(g); g.connect(param); o.start(); return o; }
   function build(c) {
@@ -151,18 +139,18 @@ const Garden = (() => {
     A.master = c.createGain(); A.master.gain.value = 0; A.master.connect(b.lim);
     const send = c.createGain(); send.gain.value = .22; A.master.connect(send); send.connect(b.verb);
     // wind moving through high leaves: pink noise through a slowly wandering band
-    const wind = c.createBiquadFilter(); wind.type = 'bandpass'; wind.Q.value = .7; wind.frequency.value = 520;
-    const wg = c.createGain(); wg.gain.value = .55; wind.connect(wg); wg.connect(A.master);
+    const wind = c.createBiquadFilter(); wind.type = 'bandpass'; wind.Q.value = .7; wind.frequency.value = 430;
+    const wg = c.createGain(); wg.gain.value = .45; wind.connect(wg); wg.connect(A.master);
     A.src.push(loop(c, pinkBuf(c, 14), wind), lfo(c, .031, 260, wind.frequency), lfo(c, .067, .3, wg.gain));
-    // the stream, off to one side
-    const br = c.createBiquadFilter(); br.type = 'lowpass'; br.frequency.value = 3200; const bp = c.createStereoPanner ? c.createStereoPanner() : c.createGain(); if (bp.pan) bp.pan.value = .35;
-    const bg = c.createGain(); bg.gain.value = .5; br.connect(bg); bg.connect(bp); bp.connect(A.master);
-    A.src.push(loop(c, brookBuf(c, 12), br), lfo(c, .043, .12, bg.gain));
-    // a low drone, more felt than heard
-    const dl = c.createBiquadFilter(); dl.type = 'lowpass'; dl.frequency.value = 480; const dg = c.createGain(); dg.gain.value = .045; dl.connect(dg); dg.connect(A.master);
-    for (const [hz, det] of [[110, 0], [110.35, 0], [164.81, 0], [220.4, 0]]) { const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = hz + det; o.connect(dl); o.start(); A.src.push(o); }
-    A.src.push(lfo(c, .09, .018, dg.gain));
+    // the temple hum: a low voice held on "om", breathing slowly in and out
+    const hum = c.createGain(); hum.gain.value = .05; const hl = c.createBiquadFilter(); hl.type = 'lowpass'; hl.frequency.value = 1100; hl.connect(hum); hum.connect(A.master);
+    const voice = c.createGain(); voice.gain.value = 1;
+    for (const [f, q, a] of [[430, 5, 1], [760, 7, .5], [2400, 9, .08]]) { const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q; const g = c.createGain(); g.gain.value = a; voice.connect(bp); bp.connect(g); g.connect(hl); }
+    for (const hz of [98, 97.7, 98.3]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; const g = c.createGain(); g.gain.value = .33; o.connect(g); g.connect(voice); o.start(); A.src.push(o); }
+    const root = c.createOscillator(); root.frequency.value = 49; const rg = c.createGain(); rg.gain.value = .35; root.connect(rg); rg.connect(hl); root.start(); A.src.push(root);
+    A.src.push(lfo(c, .045, .03, hum.gain));
     A.chimes = c.createGain(); A.chimes.gain.value = .5; A.chimes.connect(A.master);
+    A.far = c.createGain(); A.far.gain.value = .45; A.far.connect(A.master); const fs = c.createGain(); fs.gain.value = .9; A.far.connect(fs); fs.connect(b.verb);
     return A;
   }
   function bowl(A) {   // a singing bowl struck somewhere in the garden
@@ -174,19 +162,18 @@ const Garden = (() => {
       o.connect(g); g.connect(pan); o.start(t0); o.stop(t0 + dec + .1);
     }
   }
-  function chime(A) {   // a few notes of a wind chime, as a breeze passes
-    const c = A.c, n = 2 + Math.floor(Math.random() * 4); let t = c.currentTime + .05;
-    for (let i = 0; i < n; i++) {
-      const f = PENTA[Math.floor(Math.random() * PENTA.length)] * 2, o = c.createOscillator(), o2 = c.createOscillator(), g = c.createGain();
-      o.frequency.value = f; o2.frequency.value = f * 2.76;
-      g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.07, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + 3.2);
-      const g2 = c.createGain(); g2.gain.value = .25; o.connect(g); o2.connect(g2); g2.connect(g); g.connect(A.chimes);
-      o.start(t); o2.start(t); o.stop(t + 3.3); o2.stop(t + 3.3); t += .18 + Math.random() * .5;
+  function templeBell(A) {   // a temple bell rung far away across the valley — mostly reverb
+    const c = A.c, t0 = c.currentTime + .05, f = [130.81, 146.83, 110][Math.floor(Math.random() * 3)], pan = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
+    if (pan.pan) pan.pan.value = Math.random() * 1.4 - .7; pan.connect(A.far);
+    for (const [m, a, dec] of [[1, .26, 12], [1.006, .18, 11], [2.38, .12, 8], [3.86, .06, 5], [5.5, .03, 3]]) {
+      const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f * m;
+      g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(a, t0 + .03); g.gain.exponentialRampToValueAtTime(.0001, t0 + dec);
+      o.connect(g); g.connect(pan); o.start(t0); o.stop(t0 + dec + .1);
     }
   }
   function nextChime(first) {
     clearTimeout(amb.timer);
-    amb.timer = setTimeout(() => { if (!amb || !amb.on) return; (Math.random() < .5 ? bowl : chime)(amb); nextChime(); }, first ? 6000 + Math.random() * 8000 : 16000 + Math.random() * 32000);
+    amb.timer = setTimeout(() => { if (!amb || !amb.on) return; (Math.random() < .55 ? bowl : templeBell)(amb); nextChime(); }, first ? 7000 + Math.random() * 8000 : 18000 + Math.random() * 30000);
   }
   function ambient(c, on, vol) {
     if (vol != null && amb) amb.vol = vol;
@@ -201,9 +188,11 @@ const Garden = (() => {
     }
   }
   function ambVolume(v) { if (!amb) return; amb.vol = v; if (amb.on) { const t = amb.c.currentTime; amb.master.gain.cancelScheduledValues(t); amb.master.gain.setTargetAtTime(v, t, .15); } }
+  const bellWatchers = [];
   function duck(c, t0) {   // the garden holds its breath for the bell
+    bellWatchers.forEach((f) => { try { f(c, t0); } catch {} });
     if (!amb || !amb.on || amb.c !== c) return; const g = amb.master.gain;
     g.cancelScheduledValues(t0); g.setTargetAtTime(amb.vol * .3, t0, .12); g.setTargetAtTime(amb.vol, t0 + 7, 2.5);
   }
-  return { svg, place, init, overlay, bell, BELL_NODES, ambient, ambVolume, isAmbient: () => !!(amb && amb.on) };
+  return { svg, place, init, overlay, bell, BELL_NODES, ambient, ambVolume, onBell: (f) => bellWatchers.push(f), isAmbient: () => !!(amb && amb.on) };
 })();

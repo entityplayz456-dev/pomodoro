@@ -22,7 +22,7 @@ const ls = { get: (k, f) => { try { const v = JSON.parse(localStorage.getItem(k)
 
 
 /* ---------------- settings ---------------- */
-const cfg = Object.assign({ focus: 50, brk: 10, auto: false, vol: 0.85, amb: false, ambVol: 0.5, notify: false, wake: true, fx: true, dim: 0.3, bgMode: 'garden', rotate: 'session', drift: true, zoom: 1.16, posX: 50, posY: 50 }, ls.get('fg.cfg', {}));
+const cfg = Object.assign({ focus: 50, brk: 10, auto: false, vol: 0.85, amb: false, ambVol: 0.5, src: 'temple', musVol: 0.6, shuffle: false, track: '', notify: false, wake: true, fx: true, dim: 0.3, bgMode: 'garden', rotate: 'session', drift: true, zoom: 1.16, posX: 50, posY: 50 }, ls.get('fg.cfg', {}));
 const saveCfg = () => ls.set('fg.cfg', cfg);
 const phaseMs = (m) => (m === 'focus' ? cfg.focus : cfg.brk) * 60000;
 
@@ -63,12 +63,107 @@ const soundOk = () => !!ac && ac.state === 'running';
 function syncSound() { document.body.classList.toggle('needs-sound', ((st.running && st.mode === 'focus') || cfg.amb) && !soundOk()); }
 
 /* ---------------- garden sounds (ambience) ---------------- */
-function applyAmb() { if (ac && (soundOk() || !cfg.amb)) Garden.ambient(ac, cfg.amb && soundOk(), cfg.ambVol); }
+/* What the speaker button plays: the synthesised temple sounds, your own music, or both. */
+const wantMusic = () => cfg.amb && cfg.src !== 'temple' && tracks.length > 0;
+const wantTemple = () => cfg.amb && (cfg.src !== 'music' || !tracks.length);   // no music added yet → the temple plays
+function applyAmb() { if (!ac) return; if (soundOk() || !cfg.amb) Garden.ambient(ac, wantTemple() && soundOk(), cfg.ambVol); applyMusic(); }
+
+/* ---------------- my music: your own audio files, stored only in this browser ---------------- */
+let tracks = [], mus = null;
+async function loadTracks() { try { tracks = ((await DB.getMeta('auds')) || []).filter(Boolean); } catch { tracks = []; } }
+function musicNode() {
+  if (mus) return mus;
+  const el = new Audio(); el.preload = 'auto';
+  const g = ac.createGain(); g.gain.value = 0; ac.createMediaElementSource(el).connect(g); g.connect(ac.destination);
+  el.addEventListener('ended', () => nextTrack(1));
+  el.addEventListener('error', () => { if (!mus.on || !el.getAttribute('src')) return; if (++mus.errs >= tracks.length) { toast('Your music could not be played'); return; } toast('Skipping a track the browser cannot play'); nextTrack(1); });
+  el.addEventListener('playing', () => { mus.errs = 0; });
+  return (mus = { el, g, idx: -1, url: null, on: false, errs: 0 });
+}
+async function loadTrack(i) {
+  const m = musicNode(); if (!tracks.length) return false;
+  i = ((i % tracks.length) + tracks.length) % tracks.length;
+  let blob; try { blob = await DB.getMeta('aud:' + tracks[i].id); } catch {}
+  if (!blob) return false;
+  if (m.url) URL.revokeObjectURL(m.url);
+  m.url = URL.createObjectURL(blob); m.el.src = m.url; m.idx = i; cfg.track = tracks[i].id; saveCfg(); paintNowPlaying();
+  return true;
+}
+async function nextTrack(d) {
+  if (!tracks.length) return; const m = musicNode(), n = tracks.length;
+  const i = cfg.shuffle && n > 1 && d > 0 ? (m.idx + 1 + Math.floor(Math.random() * (n - 1))) % n : m.idx + d;
+  if (await loadTrack(i) && m.on) m.el.play().catch(() => {});
+}
+const musVolFade = (v, tc) => { const t = ac.currentTime, g = mus.g.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(v, t, tc); };
+function applyMusic() {
+  if (!ac) return;
+  if (wantMusic() && soundOk()) {
+    const m = musicNode();
+    if (m.on) { musVolFade(cfg.musVol, .15); return; }
+    m.on = true;
+    (async () => {
+      if (m.idx < 0 || !tracks[m.idx]) await loadTrack(Math.max(0, tracks.findIndex((t) => t.id === cfg.track)));
+      try { await m.el.play(); } catch {}
+      if (m.on) musVolFade(cfg.musVol, .8);   // fade in
+    })();
+  } else if (mus && mus.on) {
+    mus.on = false; musVolFade(0, .3);
+    setTimeout(() => { if (!mus.on) mus.el.pause(); }, 1500);   // fade out, then really stop
+  }
+  paintNowPlaying();
+}
+Garden.onBell((c, t0) => {   // the music dips for the focus bell, then returns
+  if (!mus || !mus.on || c !== ac) return; const g = mus.g.gain;
+  g.cancelScheduledValues(t0); g.setTargetAtTime(cfg.musVol * .2, t0, .12); g.setTargetAtTime(cfg.musVol, t0 + 8, 2.5);
+});
+const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|webm)$/i;
+async function addTracks(files) {
+  let n = 0;
+  for (const f of files) {
+    if (!f.type.startsWith('audio/') && !AUDIO_EXT.test(f.name)) continue;
+    const id = 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    try { await DB.setMeta('aud:' + id, f); tracks.push({ id, name: f.name.replace(/\.[^.]+$/, '') }); n++; } catch { toast('Could not store ' + f.name + ' (storage full?)'); }
+  }
+  await DB.setMeta('auds', tracks);
+  if (n) {
+    if (cfg.src === 'temple') cfg.src = 'music';
+    cfg.amb = true; saveCfg(); audio(); applyAmb(); paintSoundBtn(); syncSound();
+    toast(`Added ${n} track${n === 1 ? '' : 's'}`);
+  } else toast('No audio files found');
+  if (!$('#modal').hidden && $('#modal').dataset.kind === 'settings') openSettings();
+}
+async function removeTrack(id) {
+  const i = tracks.findIndex((t) => t.id === id); if (i < 0) return;
+  const playing = mus && mus.idx === i;
+  tracks.splice(i, 1); await DB.setMeta('auds', tracks); await DB.setMeta('aud:' + id, null);
+  if (mus) {
+    if (playing) { mus.el.pause(); mus.el.removeAttribute('src'); mus.idx = -1; if (tracks.length && mus.on) { await loadTrack(i); mus.el.play().catch(() => {}); } }
+    else if (mus.idx > i) mus.idx--;
+  }
+  if (!tracks.length) { if (mus) { mus.on = false; mus.el.pause(); } cfg.src = 'temple'; saveCfg(); applyAmb(); }
+  paintNowPlaying(); openSettings();
+}
+function paintNowPlaying() {
+  const playing = mus && mus.on && tracks[mus.idx];
+  document.querySelectorAll('.tracks li').forEach((li, i) => li.classList.toggle('cur', !!playing && i === mus.idx));
+  if ('mediaSession' in navigator && playing) navigator.mediaSession.metadata = new MediaMetadata({ title: tracks[mus.idx].name, artist: 'The Forbidden Garden' });
+  if (playing) $('#b-sound').title = 'Playing: ' + tracks[mus.idx].name + ' — click to mute (M)';
+}
+window.FG = { get mus() { return mus; } };   // read-only peek for testing
+if ('mediaSession' in navigator) {   // keyboard media keys
+  try {
+    navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack(1));
+    navigator.mediaSession.setActionHandler('previoustrack', () => nextTrack(-1));
+    navigator.mediaSession.setActionHandler('pause', () => { if (cfg.amb) toggleAmb(); });
+    navigator.mediaSession.setActionHandler('play', () => { if (!cfg.amb) toggleAmb(); });
+  } catch {}
+}
 function paintSoundBtn() {
   const b = $('#b-sound'); b.setAttribute('aria-pressed', String(cfg.amb)); b.classList.toggle('on', cfg.amb);
-  b.title = (cfg.amb ? 'Mute the garden' : 'Let the garden sound') + ' (M)'; b.setAttribute('aria-label', cfg.amb ? 'Mute garden sounds' : 'Play garden sounds');
+  b.title = (cfg.amb ? 'Mute' : 'Play ' + (cfg.src === 'temple' || !tracks.length ? 'temple sounds' : cfg.src === 'music' ? 'my music' : 'music and temple sounds')) + ' (M)';
+  b.setAttribute('aria-label', cfg.amb ? 'Mute sound' : 'Play sound'); paintNowPlaying();
 }
-function toggleAmb() { cfg.amb = !cfg.amb; saveCfg(); audio(); applyAmb(); paintSoundBtn(); syncSound(); toast(cfg.amb ? 'The garden awakens' : 'Silence'); }
+function toggleAmb() { cfg.amb = !cfg.amb; saveCfg(); audio(); applyAmb(); paintSoundBtn(); syncSound(); toast(cfg.amb ? (wantMusic() ? 'Music' : 'The temple awakens') : 'Silence'); }
 function claim(end) {   // one bell per ending, across tabs
   try { const c = JSON.parse(localStorage.getItem('fg.bell') || 'null'); if (c && c.end === end && c.tab !== TAB) return false; localStorage.setItem('fg.bell', JSON.stringify({ end, tab: TAB })); } catch {}
   return true;
@@ -309,11 +404,15 @@ async function openSettings() {
       ${sw('notify', 'Notification when the bell sounds', 'Only if this tab is in the background')}
       ${sw('wake', 'Keep the screen awake while running')}
       ${rng('vol', 'Bell volume', 0, 1, .05)}
-      ${rng('ambVol', 'Garden sounds volume', 0, 1, .05)}
       <button class="btn full" data-a="test">Strike the bell</button>
-      <h4 style="margin-top:20px">Record</h4>
-      <div class="g2"><button class="btn" data-a="export">Export backup</button><button class="btn" data-a="import">Import backup</button></div>
-      <button class="btn full dng" data-a="wipe">Delete all history…</button>
+      <h4 style="margin-top:1.4rem">Sound</h4>
+      <div class="g3">${[['temple', 'Temple'], ['music', 'My music'], ['both', 'Both']].map(([v, l]) => `<button class="btn ${cfg.src === v ? 'pri' : ''}" data-a="src" data-v="${v}" ${v !== 'temple' && !tracks.length ? 'disabled' : ''}>${l}</button>`).join('')}</div>
+      ${tracks.length ? `<ol class="tracks">${tracks.map((t, i) => `<li class="${mus && mus.on && mus.idx === i ? 'cur' : ''}"><button class="tn" data-a="playtrack" data-v="${i}" title="Play">${esc(t.name)}</button><button class="rm" data-a="rmtrack" data-v="${t.id}" aria-label="Remove ${esc(t.name)}">×</button></li>`).join('')}</ol>` : ''}
+      <div class="g2"><button class="btn" data-a="addtrack">+ Add music</button><button class="btn" data-a="nexttrack" ${tracks.length > 1 ? '' : 'disabled'}>Next track</button></div>
+      <p class="note">Music is saved in this browser only — never uploaded. The speaker button (M) plays or mutes your choice.</p>
+      ${sw('shuffle', 'Shuffle')}
+      ${rng('ambVol', 'Temple sounds volume', 0, 1, .05)}
+      ${rng('musVol', 'Music volume', 0, 1, .05)}
     </div>
     <div>
       <h4>Background</h4>
@@ -327,9 +426,12 @@ async function openSettings() {
       ${rng('dim', 'Darken', 0, .8, .05)}
       ${sw('drift', 'Slow drift', 'A gentle push-in on the image')}
       ${sw('fx', 'Petals, mist and light', 'Living layers over any background')}
+      <h4 style="margin-top:1.4rem">Record</h4>
+      <div class="g2"><button class="btn" data-a="export">Export backup</button><button class="btn" data-a="import">Import backup</button></div>
+      <button class="btn full dng" data-a="wipe">Delete all history…</button>
     </div>
   </div>
-  <p class="keys">Space begin/pause · R reset · S skip · F focus mode · M garden sounds · Esc close</p>`;
+  <p class="keys">Space begin/pause · R reset · S skip · F focus mode · M sound · N next track · Esc close</p>`;
   m.hidden = false; m.onclick = (e) => { if (e.target === m) closeModal(); };
 }
 function closeModal() { if ($('#modal').contains(document.activeElement)) document.activeElement.blur(); $('#modal').hidden = true; $('#modal').onclick = null; }   // blur, so shortcuts work again at once
@@ -365,6 +467,15 @@ const A = {
   close: () => closeModal(),
   mode: async (el) => { cfg.bgMode = el.dataset.v; saveCfg(); await applyBackground(); openSettings(); },
   addimg: () => $('#imgfile').click(),
+  addtrack: () => { audio(); $('#audfile').click(); },
+  rmtrack: (el) => removeTrack(el.dataset.v),
+  nexttrack: () => { nextTrack(1); setTimeout(paintNowPlaying, 300); },
+  src: (el) => { cfg.src = el.dataset.v; cfg.amb = true; saveCfg(); audio(); applyAmb(); paintSoundBtn(); syncSound(); openSettings(); },
+  playtrack: async (el) => {
+    if (cfg.src === 'temple') cfg.src = 'music'; cfg.amb = true; saveCfg(); audio(); paintSoundBtn(); syncSound();
+    if (await loadTrack(+el.dataset.v)) { applyAmb(); if (mus.on) mus.el.play().catch(() => {}); }
+    openSettings();
+  },
   rmimg: (el) => removeImage(el.dataset.v),
   showimg: async (el) => { cfg.bgMode = 'images'; saveCfg(); document.body.classList.add('has-images'); await show(+el.dataset.v); openSettings(); },
   export: () => exportJSON(),
@@ -382,13 +493,13 @@ $('#b-settings').onclick = openSettings;
 const focusMode = () => document.body.classList.toggle('zen');
 $('#b-focus').onclick = focusMode;
 $('#b-sound').onclick = toggleAmb;
-document.addEventListener('click', (e) => { if (e.target.closest('[data-a="rmimg"]')) { e.stopPropagation(); A.rmimg(e.target.closest('[data-a="rmimg"]')); return; } const el = e.target.closest('[data-a]'); if (el && A[el.dataset.a] && !el.disabled) A[el.dataset.a](el); });
-document.addEventListener('input', (e) => { const k = e.target.dataset.c; if (['zoom', 'posX', 'posY', 'dim'].includes(k)) { cfg[k] = +e.target.value; applyFrame(); } if (k === 'ambVol') { cfg.ambVol = +e.target.value; Garden.ambVolume(cfg.ambVol); } });
+document.addEventListener('click', (e) => { if (e.target.closest('[data-a="rmtrack"]')) { e.stopPropagation(); A.rmtrack(e.target.closest('[data-a="rmtrack"]')); return; } if (e.target.closest('[data-a="rmimg"]')) { e.stopPropagation(); A.rmimg(e.target.closest('[data-a="rmimg"]')); return; } const el = e.target.closest('[data-a]'); if (el && A[el.dataset.a] && !el.disabled) A[el.dataset.a](el); });
+document.addEventListener('input', (e) => { const k = e.target.dataset.c; if (['zoom', 'posX', 'posY', 'dim'].includes(k)) { cfg[k] = +e.target.value; applyFrame(); } if (k === 'ambVol') { cfg.ambVol = +e.target.value; Garden.ambVolume(cfg.ambVol); } if (k === 'musVol') { cfg.musVol = +e.target.value; if (mus && mus.on) musVolFade(cfg.musVol, .1); } });
 document.addEventListener('change', (e) => {
   const el = e.target, k = el.dataset.c; if (!k) return;
   if (el.type === 'checkbox') cfg[k] = el.checked;
   else if (el.tagName === 'SELECT') cfg[k] = el.value;
-  else if (['vol', 'ambVol', 'dim', 'zoom', 'posX', 'posY'].includes(k)) cfg[k] = +el.value;
+  else if (['vol', 'ambVol', 'musVol', 'dim', 'zoom', 'posX', 'posY'].includes(k)) cfg[k] = +el.value;
   else { const v = Math.min(+el.max, Math.max(1, Math.round(+el.value) || 1)); cfg[k] = v; el.value = v; }
   if (k === 'notify' && el.checked && 'Notification' in window) Notification.requestPermission().then((p) => { if (p !== 'granted') { cfg.notify = false; el.checked = false; saveCfg(); toast('Notifications blocked'); } });
   if (k === 'fx') Garden.overlay(cfg.fx);
@@ -397,6 +508,7 @@ document.addEventListener('change', (e) => {
   if ((k === 'focus' && st.mode === 'focus' || k === 'brk' && st.mode === 'break') && !st.running && st.remaining === st.total) { st.total = st.remaining = phaseMs(st.mode); saveSt(); }
   paint();
 });
+$('#audfile').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addTracks(fs); });
 $('#imgfile').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) addImages(fs); });
 $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importJSON(f); });
 document.addEventListener('keydown', (e) => {
@@ -407,6 +519,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 's' || e.key === 'S') skip();
   else if (e.key === 'f' || e.key === 'F') focusMode();
   else if (e.key === 'm' || e.key === 'M') toggleAmb();
+  else if ((e.key === 'n' || e.key === 'N') && mus && mus.on) nextTrack(1);
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { step(); saveSt(); flush(); } else { if (ac) audio(); tick(); wake(); } });
 addEventListener('pagehide', () => { step(); saveSt(); flush(); });
@@ -436,7 +549,7 @@ addEventListener('pagehide', () => { step(); saveSt(); flush(); });
   Garden.init($('#fx')); Garden.overlay(cfg.fx);
   try { days = new Map((await DB.all()).map((r) => [r.date, r])); dbOk = true; }
   catch (e) { toast('Storage unavailable — the record will not be saved'); console.error(e); }
-  await loadImgs(); await applyBackground(); step(); saveSt(); paint(); renderLog(); paintSoundBtn(); syncSound();
+  await loadImgs(); await loadTracks(); await applyBackground(); step(); saveSt(); paint(); renderLog(); paintSoundBtn(); syncSound();
   ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { audio(); }, { passive: true }));
   startClock();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(() => {});
